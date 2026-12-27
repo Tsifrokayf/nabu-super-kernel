@@ -112,6 +112,7 @@ public final class MainActivity extends Activity {
     private TextView topBarBadge;
     private LinearLayout bannerBox;
     private TextView bannerText;
+    private TextView bannerKsuBtn;
     private TextView bannerRetryBtn;
     private final Runnable hideBannerTask = () -> {
         if (bannerBox != null) bannerBox.setVisibility(View.GONE);
@@ -481,6 +482,22 @@ public final class MainActivity extends Activity {
         bannerBox.addView(bannerText, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        bannerKsuBtn = new TextView(this);
+        bannerKsuBtn.setText("Открыть KernelSU");
+        bannerKsuBtn.setTextColor(ACCENT_INK);
+        bannerKsuBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        bannerKsuBtn.setTypeface(SANS_MEDIUM);
+        bannerKsuBtn.setPadding(dp(this, 12), dp(this, 6), dp(this, 12), dp(this, 6));
+        bannerKsuBtn.setBackground(rippleSurface(this, ACCENT, 0, 0x33000000, 6));
+        bannerKsuBtn.setClickable(true);
+        bannerKsuBtn.setVisibility(View.GONE);
+        attachTactilePress(bannerKsuBtn);
+        bannerKsuBtn.setOnClickListener(v -> openRootManager());
+        LinearLayout.LayoutParams bklp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bklp.leftMargin = dp(this, 12);
+        bannerBox.addView(bannerKsuBtn, bklp);
+
         bannerRetryBtn = new TextView(this);
         bannerRetryBtn.setText("Повторить");
         bannerRetryBtn.setTextColor(INK_PRIMARY);
@@ -494,7 +511,7 @@ public final class MainActivity extends Activity {
         bannerRetryBtn.setOnClickListener(v -> refreshSnapshot(true));
         LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        brlp.leftMargin = dp(this, 12);
+        brlp.leftMargin = dp(this, 8);
         bannerBox.addView(bannerRetryBtn, brlp);
 
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
@@ -595,6 +612,9 @@ public final class MainActivity extends Activity {
         bannerBox.setBackground(roundRect(this, bg, bd, RADIUS_CONTROL_DP));
         bannerText.setTextColor(ink);
         bannerText.setText(msg);
+        if (bannerKsuBtn != null) {
+            bannerKsuBtn.setVisibility(kind == 2 && !lastSnap.hasRoot ? View.VISIBLE : View.GONE);
+        }
         if (bannerRetryBtn != null) {
             bannerRetryBtn.setVisibility(kind >= 1 && (!lastSnap.hasRoot || !lastSnap.hasV2Kernel)
                     ? View.VISIBLE : View.GONE);
@@ -603,6 +623,25 @@ public final class MainActivity extends Activity {
         if (kind == 0) {
             mainHandler.postDelayed(hideBannerTask, 3200);
         }
+    }
+
+    private void openRootManager() {
+        PackageManager pm = getPackageManager();
+        String[] candidates = {
+                "me.weishu.kernelsu",
+                "com.rifsxd.ksunext",
+                "com.resukisu.resukisu",
+                "com.topjohnwu.magisk"
+        };
+        for (String pkg : candidates) {
+            Intent launch = pm.getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch);
+                return;
+            }
+        }
+        showBanner("Менеджер KernelSU не найден. Установите KernelSU v3.3.2 или KernelSU-Next.", 1);
     }
 
     // -------------------------------------------------------------------------
@@ -1776,17 +1815,19 @@ public final class MainActivity extends Activity {
                             ? String.format(Locale.US, "%d%% · %.1f °C", s.batLevel, s.batTempDeciC / 10.0)
                             : String.format(Locale.US, "%d%% · %.1f °C · %s", s.batLevel, s.batTempDeciC / 10.0, stLabel));
                 } else {
-                    ovCpu0.setText("нет данных");
-                    ovCpu4.setText("нет данных");
-                    ovCpu7.setText("нет данных");
-                    ovGpu.setText("нет данных");
-                    ovAdreno.setText("нет данных");
-                    ovBus.setText("нет данных");
-                    ovRam.setText("нет данных");
-                    ovZram.setText("нет данных");
-                    ovReclaimed.setText("нет данных");
-                    ovBoard.setText("нет данных");
-                    ovBattery.setText("нет данных");
+                    ovCpu0.setText(s.cpu0MHz > 0 ? (s.cpu0MHz + " / 1785 MHz") : "нужен root");
+                    ovCpu4.setText(s.cpu4MHz > 0 ? (s.cpu4MHz + " / 2419 MHz") : "нужен root");
+                    ovCpu7.setText(s.cpu7MHz > 0 ? (s.cpu7MHz + " / 2956 MHz") : "нужен root");
+                    ovGpu.setText("нужен root");
+                    ovAdreno.setText("нужен root");
+                    ovBus.setText(s.hasV2Kernel ? ("порог " + s.ddrFloor + " MB/s") : "нужен root");
+                    ovRam.setText(s.memTotalKb > 0 ? ((s.memAvailKb / 1024) + " / " + (s.memTotalKb / 1024) + " MB") : "нужен root");
+                    ovZram.setText("zstd");
+                    ovReclaimed.setText(s.hasV2Kernel ? (s.reclaimedProcs + " проц.") : "нужен root");
+                    ovBoard.setText(s.boardTempMc > 0
+                            ? String.format(Locale.US, "%.1f °C / %d °C", s.boardTempMc / 1000.0, s.maxBoardTempC)
+                            : "нужен root");
+                    ovBattery.setText("нужен root");
                 }
                 ovGamesCount.setText(selectedGames.size() + " в списке");
             } else if (currentTab == TAB_GAMES) {

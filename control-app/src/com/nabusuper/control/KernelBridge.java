@@ -187,7 +187,8 @@ public final class KernelBridge {
         ExecResult res = runSu(cmd);
         if (res.code != 0 || !res.out.contains("ROOT=1")) {
             s.hasRoot = false;
-            s.errorMessage = "Нет прав root (su). Выдайте доступ NabuSuper в KernelSU или Magisk.";
+            readPublicSysfsFallback(s);
+            s.errorMessage = "Нет прав root (su) для записи настроек. Нажмите «Открыть KernelSU» и выдайте доступ NabuSuper.";
             return s;
         }
         s.hasRoot = true;
@@ -401,6 +402,70 @@ public final class KernelBridge {
             s.zramOrigBytes = parseLong(parts[0], 0);
             s.zramComprBytes = parseLong(parts[1], 0);
             s.zramMemBytes = parseLong(parts[2], 0);
+        }
+    }
+
+    private static String readFileQuiet(String path) {
+        try (BufferedReader br = new BufferedReader(new java.io.FileReader(path))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line);
+            }
+            return sb.toString().trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** Safe read-only fallback for world-readable kernel nodes before root is granted. */
+    private static void readPublicSysfsFallback(Snapshot s) {
+        String ver = readFileQuiet("/sys/kernel/nabu_super/version");
+        if (!ver.isEmpty()) {
+            s.hasV2Kernel = true;
+            s.engineVersion = ver;
+            String st = readFileQuiet("/sys/kernel/nabu_super/status");
+            for (String line : st.split("\n")) {
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String k = line.substring(0, eq).trim();
+                String v = line.substring(eq + 1).trim();
+                switch (k) {
+                    case "STATE":     s.state = v; break;
+                    case "PKG":       s.activePkg = v; break;
+                    case "PID":       s.activePid = parseInt(v, 0); break;
+                    case "TOP_TID":   s.topTid = parseInt(v, 0); break;
+                    case "GFX_TID":   s.gfxTid = parseInt(v, 0); break;
+                    case "BOOST":     s.boostActive = "1".equals(v); break;
+                    case "RECLAIMED": s.reclaimedProcs = parseInt(v, 0); break;
+                    case "BOARD_MC":  s.boardTempMc = parseInt(v, 0); break;
+                    case "DDR_FLOOR": s.ddrFloor = parseInt(v, 6881); break;
+                }
+            }
+            s.enabled = "1".equals(readFileQuiet("/sys/kernel/nabu_super/enabled"));
+            s.coreIsolation = "1".equals(readFileQuiet("/sys/kernel/nabu_super/core_isolation"));
+            s.topBoost = "1".equals(readFileQuiet("/sys/kernel/nabu_super/top_boost"));
+            s.bgReclaim = "1".equals(readFileQuiet("/sys/kernel/nabu_super/bg_reclaim"));
+            s.maxBoardTempC = Math.max(38, Math.min(56,
+                    parseInt(readFileQuiet("/sys/kernel/nabu_super/max_board_temp_mc"), 48000) / 1000));
+            String gl = readFileQuiet("/sys/kernel/nabu_super/game_list");
+            if (!gl.isEmpty()) s.gameListRaw = gl;
+        }
+        String krel = readFileQuiet("/proc/sys/kernel/osrelease");
+        if (!krel.isEmpty()) s.kernelRelease = krel;
+        s.cpu0MHz = parseInt(readFileQuiet("/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq"), 0) / 1000;
+        s.cpu4MHz = parseInt(readFileQuiet("/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq"), 0) / 1000;
+        s.cpu7MHz = parseInt(readFileQuiet("/sys/devices/system/cpu/cpufreq/policy7/scaling_cur_freq"), 0) / 1000;
+        String mem = readFileQuiet("/proc/meminfo");
+        for (String line : mem.split("\n")) {
+            if (line.startsWith("MemTotal:")) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length >= 2) s.memTotalKb = parseLong(p[1], 0);
+            } else if (line.startsWith("MemAvailable:")) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length >= 2) s.memAvailKb = parseLong(p[1], 0);
+            }
         }
     }
 }

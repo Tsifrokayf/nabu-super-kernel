@@ -2,7 +2,7 @@
 ## NabuSuper v2.0 (4.14.180-NabuSuper-v2.0-HOS3) for Xiaomi Pad 5 (nabu) HyperOS 3 / Android 16
 
 properties() { '
-kernel.string=NabuSuper v2.0 HOS3 4.14.180 (Built-in Auto Game Mode 4-7 + 692MHz GPU + DDR/L3/UFS Floors + ZSTD + BBR + KCAL + BakaSU/SUSFS)
+kernel.string=NabuSuper v2.0 HOS3 4.14.180 (Auto Game Mode 4-7 + 692MHz GPU + DDR/L3/UFS Floors + ZSTD + BBR + KCAL + BakaSU v1.0.0 UAPI7)
 do.devicecheck=1
 do.modules=0
 do.systemless=1
@@ -29,26 +29,30 @@ NO_MAGISK_CHECK=1;
 split_boot;
 flash_boot;
 
-# --- Install companion NabuSuper Control v2.0 APK ---
-if [ -f "$AKHOME/apk/NabuSuperControl-v2.0.apk" ]; then
-  ui_print " ";
-  ui_print "- Installing companion app: NabuSuper Control v2.0";
+
+install_bundled_apk() {
+  SRC_APK="$1"
+  OUT_NAME="$2"
+  LABEL="$3"
+  [ -f "$SRC_APK" ] || return 0
+  ui_print "- Bundled app: $LABEL"
   if [ -d /sdcard/Download ]; then
-    cp -f "$AKHOME/apk/NabuSuperControl-v2.0.apk" /sdcard/Download/NabuSuperControl-v2.0.apk 2>/dev/null || true;
-  fi;
-  INSTALLED_NOW=0;
+    cp -f "$SRC_APK" "/sdcard/Download/$OUT_NAME" 2>/dev/null || true
+  fi
+  INSTALLED_NOW=0
   if [ -x /system/bin/pm ] && [ "$(getprop sys.boot_completed 2>/dev/null)" = "1" ]; then
-    cp -f "$AKHOME/apk/NabuSuperControl-v2.0.apk" /data/local/tmp/NabuSuperControl-v2.0.apk 2>/dev/null || true;
-    chmod 644 /data/local/tmp/NabuSuperControl-v2.0.apk 2>/dev/null || true;
-    if /system/bin/pm install -r /data/local/tmp/NabuSuperControl-v2.0.apk >/dev/null 2>&1; then
-      ui_print "  -> Installed directly via pm";
-      INSTALLED_NOW=1;
-    fi;
-    rm -f /data/local/tmp/NabuSuperControl-v2.0.apk 2>/dev/null || true;
-  fi;
+    cp -f "$SRC_APK" "/data/local/tmp/$OUT_NAME" 2>/dev/null || true
+    chmod 644 "/data/local/tmp/$OUT_NAME" 2>/dev/null || true
+    if /system/bin/pm install -r "/data/local/tmp/$OUT_NAME" >/dev/null 2>&1; then
+      ui_print "  -> Installed directly via pm"
+      INSTALLED_NOW=1
+    fi
+    rm -f "/data/local/tmp/$OUT_NAME" 2>/dev/null || true
+  fi
   if [ "$INSTALLED_NOW" = "0" ] && [ -d /data/adb/service.d ]; then
-    cp -f "$AKHOME/apk/NabuSuperControl-v2.0.apk" /data/adb/nabusuper_control.apk 2>/dev/null || true;
-    chmod 644 /data/adb/nabusuper_control.apk 2>/dev/null || true;
+    mkdir -p /data/adb/nabusuper_pending
+    cp -f "$SRC_APK" "/data/adb/nabusuper_pending/$OUT_NAME" 2>/dev/null || true
+    chmod 644 "/data/adb/nabusuper_pending/$OUT_NAME" 2>/dev/null || true
     cat << 'EOF_HOOK' > /data/adb/service.d/99_nabusuper_apk_install.sh
 #!/system/bin/sh
 i=0
@@ -56,17 +60,24 @@ while [ "$(getprop sys.boot_completed)" != "1" ] && [ "$i" -lt 60 ]; do
   sleep 2
   i=$((i + 1))
 done
-sleep 5
-if [ -f /data/adb/nabusuper_control.apk ]; then
-  pm install -r /data/adb/nabusuper_control.apk >/dev/null 2>&1 || true
-  rm -f /data/adb/nabusuper_control.apk
+sleep 6
+if [ -d /data/adb/nabusuper_pending ]; then
+  for f in /data/adb/nabusuper_pending/*.apk; do
+    [ -f "$f" ] || continue
+    pm install -r "$f" >/dev/null 2>&1 || true
+    rm -f "$f"
+  done
+  rmdir /data/adb/nabusuper_pending 2>/dev/null || true
 fi
 rm -f "$0"
 EOF_HOOK
-    chmod 755 /data/adb/service.d/99_nabusuper_apk_install.sh;
-    ui_print "  -> Queued one-shot auto-install on next boot";
+    chmod 755 /data/adb/service.d/99_nabusuper_apk_install.sh
+    ui_print "  -> Queued one-shot auto-install on next boot"
   elif [ "$INSTALLED_NOW" = "0" ]; then
-    ui_print "  -> Saved to /sdcard/Download/NabuSuperControl-v2.0.apk";
-  fi;
-fi;
+    ui_print "  -> Saved to /sdcard/Download/$OUT_NAME"
+  fi
+}
 
+ui_print " ";
+install_bundled_apk "$AKHOME/apk/NabuSuperControl-v2.0.apk" "NabuSuperControl-v2.0.apk" "NabuSuper Control v2.0";
+install_bundled_apk "$AKHOME/apk/KernelSU_v3.3.1_32680-release.apk" "KernelSU_v3.3.1_32680-release.apk" "KernelSU Official v3.3.1 (UAPI 5)";

@@ -1,135 +1,143 @@
-# NabuSuper Kernel v2.0 + Control App (Xiaomi Pad 5 / `nabu`)
+# NabuSuper Kernel v2.0 + NabuSuper Control (Xiaomi Pad 5 / `nabu`)
 
-Self-contained high-performance universal kernel suite for **Xiaomi Pad 5 (`nabu`, SM8150-AC / Snapdragon 860 / Adreno 640)** supporting both **HyperOS 3 / MIUI (Android 13-16)** and **Modern AOSP / LineageOS / crDroid (Android 14-17)** in a single auto-detecting AnyKernel3 package, bundled with the native **NabuSuper Control** companion APK.
+> **Язык / Language:** **Русский** | [English (README_EN.md)](README_EN.md)
 
-Unlike legacy module-based tweaks, **all hardware overclocks, bus/memory floors, scheduler tuning, and the Auto Game Mode engine are compiled directly into both kernels** (`drivers/misc/nabu_super_tune.c` + 13 kernel subsystem patches). Zero external performance modules or background shell daemons are required.
+Самодостаточное универсальное ядро повышенной производительности для **Xiaomi Pad 5 (`nabu`, SM8150-AC / Snapdragon 860 / Adreno 640)** с поддержкой **HyperOS 3 / MIUI (Android 13-16)** и **современных AOSP / LineageOS / crDroid (Android 14-17)** в одном автоопределяемом архиве AnyKernel3. В комплект сразу встроены приложение **NabuSuper Control v2.0** и актуальный менеджер **KernelSU** (`KernelSU v3.3.1` для HyperOS 3 и `KernelSU-Next v3.4.2` для AOSP).
 
----
-
-## Companion Repositories (Xiaomi Pad 5 `nabu`)
-
-- **GPU Userspace Drivers (OpenGL ES 3.2 V@0819 + OpenCL 3.0 + Turnip V32 Vulkan 1.3/1.4):** [Tsifrokayf/nabu-adreno640-drivers](https://github.com/Tsifrokayf/nabu-adreno640-drivers)
-- **Hi-Res Audio (32-bit/384kHz Direct & LDAC 990kbps / aptX Adaptive):** [Tsifrokayf/nabu-hires-audio](https://github.com/Tsifrokayf/nabu-hires-audio)
-- **Legacy Userspace Optimizer (superseded by NabuSuper v2.0 built-in kernel engine):** [Tsifrokayf/nabu-hardware-oc-optimizer](https://github.com/Tsifrokayf/nabu-hardware-oc-optimizer)
+В отличие от модульных твиков, **все разгоны железа, пороги шин памяти, настройки планировщика и автоматический игровой режим вшиты напрямую в оба ядра** (`drivers/misc/nabu_super_tune.c` + 13 патчей подсистем). Никаких сторонних модулей оптимизации или фоновых shell-демонов больше не требуется.
 
 ---
 
-## What Is Built Directly Into Both Kernels (`v2.0`)
+## Сопутствующие репозитории для Xiaomi Pad 5 (`nabu`)
 
-### 1. Built-in Auto Game Mode & Core Isolation (`drivers/misc/nabu_super_tune.c`)
-Controlled via `/sys/kernel/nabu_super/*` and the bundled **NabuSuper Control** APK:
-- **Zero-drain screen-off sleep:** registered with `msm_drm_register_client`; pauses polling completely when the panel turns off.
-- **Automatic game detection:** detects foreground `top-app` processes using game-engine VMAs (`libunity.so`, `libil2cpp.so`, `libUE4.so`, `libUE5.so`, `libUnreal`, `libgodot`, `libSDL2`, `libdxvk`, `libGravityMark`, `libbox64`, `libfex`, `libwinlator`, `libcocos`) plus any manually added package in `/sys/kernel/nabu_super/game_list`.
-- **Top-Core `CPU 4-7` isolation + E-Core `CPU 0-2` OS offloading:**
-  - Heaviest game thread (main/simulation) pinned to **Prime `CPU 7` (2.96 GHz, nice `-15`)**.
-  - Second heaviest thread (render/GFX worker) pinned to **Big `CPU 6` (2.42 GHz, nice `-12`)**.
-  - Remaining game threads isolated strictly on **Big `CPU 4-5` (2.42 GHz, nice `-10`)** (preventing Unity/Unreal/DXVK worker drift onto slow A55 E-cores).
-  - All other user apps exiled to **E-cores `CPU 0-2`**, intersected cleanly with `cpuset_cpus_allowed`.
-- **In-kernel ZSTD background compression (`nabu_reclaim_task_anon`):** compresses idle background apps (`oom_score_adj >= 200`) into ZSTD ZRAM on game launch, freeing ~230+ MB instantaneously and eliminating mid-game allocation stalls.
-- **Dynamic top-cluster boost + 48 °C thermal guard:** locks Big `2.42 GHz`, Prime `2.96 GHz`, and LPDDR4X/GPUBW `7980 MB/s` while gaming, dropping top boost safely if board temperature reaches the configurable ceiling (default `48 °C`, resumes at `-3 °C` hysteresis).
-- **Automatic cleanup:** restores full cpusets, idle CPU floors, and `6881 MB/s` DDR floor immediately on game exit or screen off.
-
-### 2. Built-in Hardware Overclock, Bus Floors & Bloat Removal
-- **Adreno 640 `692 MHz` OC + `150 MHz` Idle OPP (`drivers/gpu/msm/adreno.c`):** natively injects the 692 MHz top OPP (`0x141`) and 150 MHz idle OPP (`0x30`) even on stock `vendor_boot` DTBs (idempotent on already-patched DTBs).
-- **KGSL & AdrenoBoost defaults:** `adrenoboost = 2`, `force_no_nap = 1`, `bus_split = 0`, `idle_timer = 150 ms`.
-- **Anti-ping-pong `schedutil` & WALT tuning:** `up_rate_limit_us = 500`, `down_rate_limit_us = 25000 / 35000`, `hispeed_load = 45/35/30` (HOS3), `core_ctl` `min_cpus = 3` (Big) / `1` (Prime), `sched_min_task_util_for_boost = 15`, `sched_lib_name` Unity/UE/DXVK + `sched_lib_mask_force = 240`.
-- **LPDDR4X / GPUBW / LLCC / L3 floors (`nabu_devfreq_set_floor`):** enforced at boot (`6881 MB/s` DDR/GPUBW, `9155 MB/s` LLCC, `902/1075 MHz` L3) and raised to `7980 MB/s` during gameplay.
-- **UFS 3.1 `300 MHz` clock lock (`drivers/scsi/ufs/ufshcd.c`):** disables aggressive UFS clock downscaling while preserving `hibern8_on_idle` for WriteBooster SLC cache flush.
-- **Memory & Network defaults:** ZSTD ZRAM default compressor (`4.78-4.86:1` ratio), `vm_swappiness = 80`, `vfs_cache_pressure = 40`, `vm_dirty_ratio = 30`, `page_cluster = 0`, `fq_codel` + `BBR`.
-- **Tablet hardware debloat & debug strip:** removed unused phone-only drivers (vibration/haptics, pop-up motor, fingerprint, serial/COM, unused GNSS) and heavy KGSL/list-debug profiling hooks (`QCOM_KGSL_GPU_WORK_PERIOD`, `QCOM_KGSL_A640_CTX_PROFILE_TEST`, `MIUI_ZRAM_MEMORY_TRACKING`, `DEBUG_LIST`).
-- **3D Vulkan/Turnip SUSFS compatibility (AOSP 4.14.357):** fixed SUSFS `/vendor/lib*` umount conflict that crashed Turnip/Adreno 3D drivers.
-- **KCAL v4 display calibration** (`/sys/module/msm_drm/parameters/kcal_*`) built into both kernels.
+- **Драйверы GPU Adreno 640 (OpenGL ES 3.2 V@0819 + OpenCL 3.0 + Turnip V32 Vulkan 1.3/1.4):** [Tsifrokayf/nabu-adreno640-drivers](https://github.com/Tsifrokayf/nabu-adreno640-drivers)
+- **Hi-Res Аудио (32-bit/384kHz Direct + LDAC 990kbps / aptX Adaptive):** [Tsifrokayf/nabu-hires-audio](https://github.com/Tsifrokayf/nabu-hires-audio)
+- **Старый userspace-оптимизатор (полностью заменён встроенным движком NabuSuper v2.0):** [Tsifrokayf/nabu-hardware-oc-optimizer](https://github.com/Tsifrokayf/nabu-hardware-oc-optimizer)
 
 ---
 
-## Companion App: NabuSuper Control (`v2.0`)
+## Что вшито напрямую в оба ядра (`v2.0`)
 
-A lightweight (`53 KB`), zero-dependency native Android utility bundled directly inside every AnyKernel3 zip (auto-installed on flash or available as a standalone APK):
-- **Overview (`Обзор`):** live Game Mode status (`IDLE` / active game `PID`, `TOP_TID -> CPU 7`, `GFX_TID -> CPU 6`), real-time CPU/GPU/LPDDR4X/GPUBW/ZSTD/thermal/battery telemetry, one-tap ZSTD background reclaim.
-- **Games & Apps (`Игры`):** searchable list of all installed apps with icons, toggle any app into `/sys/kernel/nabu_super/game_list` if auto-detection misses it, plus inline manual package ID entry.
-- **Engine Tuning (`Режим игры`):** live toggles for Auto Game Mode, `4-7` Core Isolation, Top-Cluster Boost, ZSTD Reclaim, `LPDDR4X` idle floor (`Auto / 5472 / 6881 / 7980`), `AdrenoBoost` (`0-3`), and board thermal ceiling (`40-54 °C`).
-- **Display & Power (`Дисплей и питание`):** live KCAL v4 presets & RGB/Saturation/Contrast/Value sliders, AC charging bypass (`input_suspend`) for cool gaming on charger, and `BOOT_COMPLETED` auto-apply.
-- **Adaptive tablet UI:** left navigation rail in landscape (`>=840dp`) and compact bottom navigation bar in portrait (`<840dp`).
+### 1. Встроенный авто-игровой режим и изоляция ядер (`drivers/misc/nabu_super_tune.c`)
+Управляется через `/sys/kernel/nabu_super/*` и приложение **NabuSuper Control**:
+- **Нулевой расход при выключенном экране:** подписка на `msm_drm_register_client` полностью останавливает опрос при гашении дисплея.
+- **Автоопределение игр:** определяет активные `top-app` игры по библиотекам игровых движков (`libunity.so`, `libil2cpp.so`, `libUE4.so`, `libUE5.so`, `libUnreal`, `libgodot`, `libSDL2`, `libdxvk`, `libGravityMark`, `libbox64`, `libfex`, `libwinlator`, `libcocos`) и по ручному списку `/sys/kernel/nabu_super/game_list`.
+- **Изоляция игр на мощных ядрах `CPU 4-7` и вынос системы на E-ядра `CPU 0-2`:**
+  - Снимает изоляцию `CPU 6-7` через `core_ctl_set_boost(true)` на время игры.
+  - Самый тяжёлый поток игры (например, `UnityMain`) жёстко закрепляется на **Prime `CPU 7` (2.96 ГГц, nice `-15`)**.
+  - Второй по нагрузке поток (`UnityGfxDeviceWorker` / рендер) закрепляется на **Big `CPU 6` (2.42 ГГц, nice `-12`)**.
+  - Остальные рабочие потоки игры (`Job.Worker` и др.) изолируются на **Big `CPU 4-5` (2.42 ГГц, nice `-10`)**, не сваливаясь на медленные E-ядра A55.
+  - Все остальные пользовательские приложения (лаунчер, фон, ОС) выносятся на **E-ядра `CPU 0-2`** с корректным пересечением `cpuset_cpus_allowed`.
+- **Мгновенное сжатие фона в ZSTD ZRAM (`nabu_reclaim_task_anon`):** при запуске игры сжимает неактивные фоновые процессы (`oom_score_adj >= 200`), освобождая ~230+ МБ ОЗУ и убирая фризы от подкачки.
+- **Динамический разгон + термоконтроль (по умолчанию `48 °C`):** удерживает Big `2.42 ГГц`, Prime `2.96 ГГц` и шины `LPDDR4X / GPUBW 7980 MB/s` во время игры; при нагреве платы выше порога безопасно сбрасывает верхний буст до остывания на `3 °C`.
+- **Полный авто-возврат:** при закрытии игры или блокировке экрана автоматически возвращает обычные частоты, порог `DDR 6881 MB/s`, `core_ctl` и стандартные cpusets.
 
-### NabuSuper Control Screenshots
+### 2. Встроенные разгоны, пороги железа, Root и очистка от мусора
+- **Adreno 640 `692 MHz` OC + `150 MHz` idle (`drivers/gpu/msm/adreno.c`):** автоматический инжектор OPP-таблицы (`0x141` для `692 МГц` и `0x30` для `150 МГц`), работает даже поверх стокового `vendor_boot` DTB и не конфликтует с уже пропатченным.
+- **KGSL и AdrenoBoost:** `adrenoboost = 2`, `force_no_nap = 1`, `bus_split = 0`, `idle_timer = 150 мс`.
+- **Планировщик `schedutil` anti-ping-pong и WALT:** `down_rate_limit_us = 25000 / 35000`, `hispeed_load = 45/35/30` (HOS3), `core_ctl` `min_cpus = 3` (Big) / `1` (Prime), `sched_min_task_util_for_boost = 15`, преднастроенный `sched_lib_name` для Unity/UE/DXVK.
+- **Пороги шин памяти (`nabu_devfreq_set_floor`):** применяются при загрузке (`6881 MB/s` DDR/GPUBW, `9155 MB/s` LLCC, `902/1075 МГц` L3) и поднимаются до `7980 MB/s` в играх.
+- **UFS 3.1 `300 MHz` (`drivers/scsi/ufs/ufshcd.c`):** отключено агрессивное занижение частоты шины накопителя с сохранением `hibern8_on_idle` для корректной очистки SLC-кэша Samsung WriteBooster.
+- **Память и сеть:** ZSTD ZRAM по умолчанию (сжатие `4.78-4.86:1`), `vfs_cache_pressure = 40`, `vm_dirty_ratio = 30`, `page_cluster = 0`, `fq_codel` + `BBR`.
+- **Планшетный деблоат и удаление отладки:** вырезаны отсутствующие в Pad 5 телефонные драйверы (вибромотор, выдвижная камера, сканер отпечатков, COM-порт) и тяжёлые профилировщики (`QCOM_KGSL_GPU_WORK_PERIOD`, `QCOM_KGSL_A640_CTX_PROFILE_TEST`, `MIUI_ZRAM_MEMORY_TRACKING`, `DEBUG_LIST`).
+- **Актуальный Root + SUSFS + фикс 3D:**
+  - **HyperOS 3 (`4.14.180`):** встроен **BakaSU (`35262 / UAPI 5`) + SUSFS v2.3.0** с фиксом `umount_modules = false` для стабильной работы 3D-драйверов Turnip/Adreno v819. Полная совместимость с официальным **KernelSU v3.3.1 (`32680-5`)** (все вкладки `Главная / Суперюзеры / Модули / Настройки` и `ksud 3.3.1`). *Не обновляйте менеджер на v3.3.2 (UAPI 7), используйте встроенный v3.3.1.*
+  - **AOSP (`4.14.357`):** встроен **KernelSU-Next v3.3.0 (`33476`) + SUSFS v2.3.0** с фиксом `/vendor/lib*` для 3D/Turnip. Совместим с **KernelSU-Next v3.4.2**.
+- **Калибровка дисплея KCAL v4** (`/sys/module/msm_drm/parameters/kcal_*`).
 
-| Overview (Landscape) | Games & Manual Package List |
+---
+
+## Приложение-компаньон: NabuSuper Control (`v2.0`)
+
+Лёгкое (`53 КБ`) нативное Android-приложение без сторонних библиотек, встроенное прямо в каждый AnyKernel3-архив (ставится автоматически вместе с актуальным менеджером KernelSU):
+- **Обзор:** живой статус игрового режима (`Ожидание` / активная игра `PID`, `TOP_TID -> CPU 7`, `GFX_TID -> CPU 6`), телеметрия CPU/GPU/LPDDR4X/GPUBW/ZSTD/платы/батареи, кнопка мгновенного сжатия фона в ZSTD.
+- **Игры:** поиск по всем установленным приложениям с реальными иконками, добавление любых приложений в `/sys/kernel/nabu_super/game_list` в один клик (если автоопределение пропустило редкую игру), плюс ручной ввод имени пакета.
+- **Режим игры:** переключатели авто-режима, изоляции ядер `4-7`, буста кластеров, ZSTD-сжатия, выбор порога `LPDDR4X`, уровня `AdrenoBoost` и температурного предела платы (`40-54 °C`).
+- **Дисплей и питание:** пресеты и ползунки `KCAL v4`, обход зарядки от сети (`input_suspend`) для холодных игровых сессий от адаптера и автоприменение настроек при загрузке (`BootReceiver`).
+- **Адаптивный интерфейс:** боковая панель навигации в альбомной ориентации (`>=840dp`) и нижняя панель в портретной (`<840dp`). Чтение базовых датчиков доступно сразу; кнопка **«Открыть KernelSU»** на баннере позволяет выдать root для записи настроек за 1 клик.
+
+### Скриншоты NabuSuper Control
+
+| Обзор (альбомная) | Игры и ручной список |
 |---|---|
-| ![Overview Landscape](docs/screenshots/overview-landscape.png) | ![Games Landscape](docs/screenshots/games-landscape.png) |
+| ![Обзор](docs/screenshots/overview-landscape.png) | ![Игры](docs/screenshots/games-landscape.png) |
 
-| Display KCAL v4 & Power | Portrait Mode |
+| Дисплей KCAL v4 и питание | Портретный режим |
 |---|---|
-| ![Display Landscape](docs/screenshots/display-landscape.png) | ![Overview Portrait](docs/screenshots/overview-portrait.png) |
+| ![Дисплей](docs/screenshots/display-landscape.png) | ![Портрет](docs/screenshots/overview-portrait.png) |
 
 ---
 
-## Verified Benchmarks (Xiaomi Pad 5 `nabu`, HyperOS 3 `OS3.0.304.0`)
+## Проверенные A/B бенчмарки (Xiaomi Pad 5 `nabu`, HyperOS 3 `OS3.0.304.0`)
 
-All A/B tests were run on the same physical Xiaomi Pad 5 (`nabu`) with **Turnip V32** against untouched stock kernel **`4.14.180-moon-os3`**:
+Все тесты выполнены на одном физическом планшете Xiaomi Pad 5 (`nabu`) с драйвером **Turnip V32** в сравнении со стоковым ядром **`4.14.180-moon-os3`**:
 
-| Benchmark / Game | Metric | Stock (`4.14.180-moon-os3`) | NabuSuper v2.0 | Delta |
+| Тест / Игра | Метрика | Сток (`4.14.180-moon-os3`) | NabuSuper v2.0 | Прирост |
 |---|---|---:|---:|---:|
-| **FlatOut: Ultimate Carnage** (DXVK Vulkan, Timberlands 1) | Average FPS | 45.76 | **52.25** | **+14.2%** |
-| **FlatOut: Ultimate Carnage** | Median FPS | 40.05 | **59.95** | **+49.7%** |
+| **FlatOut: Ultimate Carnage** (DXVK Vulkan, Timberlands 1) | Средний FPS | 45.76 | **52.25** | **+14.2%** |
+| **FlatOut: Ultimate Carnage** | Медианный FPS | 40.05 | **59.95** | **+49.7%** |
 | **FlatOut: Ultimate Carnage** | 1% Low FPS | 29.09 | **34.17** | **+17.5%** |
-| **FlatOut: Ultimate Carnage** | Jank frames | 31.26% | **14.69%** | **-53.0%** |
-| **ReStory** (Unity 3D Workshop) | Average FPS | 26.41 | **27.62** | **+4.6%** |
+| **FlatOut: Ultimate Carnage** | Фризы (Jank) | 31.26% | **14.69%** | **-53.0%** |
+| **ReStory** (Unity 3D Workshop) | Средний FPS | 26.41 | **27.62** | **+4.6%** |
 | **ReStory** (Unity 3D Workshop) | 1% Low FPS | 11.25 | **19.92** | **+77.1%** |
-| **ReStory** (Unity 3D Workshop) | Worst frame spike | 124.9 ms | **50.3 ms** | **-59.8%** |
-| **GravityMark 1.90** (Vulkan, 1600x900, 100K asteroids) | Score / FPS | 1,179 (7.0 FPS) | **1,259 (7.5 FPS)** | **+6.8%** |
-| **CPDT 2.4.0** (1 GB Direct I/O) | Sequential Read | 832.1 MB/s | **1.01 GB/s** (peak 1.41) | **+24.3%** |
-| **Native CPU Benchmark** (`nabu_fullbench`) | Single-Thread Prime | 329.6 Mops/s | **355.2 Mops/s** (peak 371.8) | **+7.8%..+10.9%** |
-| **RAM STREAM Copy** | Bandwidth | 17.53 GB/s | **18.29 GB/s** | **+4.3%** |
-| **RAM Random Latency** | Access Latency | 152.1 ns | **147.3 ns** | **-3.2%** |
-| **EROFS Cold Read** | Throughput | 243.4 MB/s | **625.1 MB/s** | **2.57x** |
-| **ZRAM Compression** | Ratio (`zstd`) | lz4 (~2.5:1) | **4.78-4.86:1** | **~2x** |
+| **ReStory** (Unity 3D Workshop) | Худший фриз (Max frame) | 124.9 мс | **50.3 мс** | **-59.8%** |
+| **GravityMark 1.90** (Vulkan, 1600x900, 100K астероидов) | Очки / FPS | 1,179 (7.0 FPS) | **1,259 (7.5 FPS)** | **+6.8%** |
+| **CPDT 2.4.0** (1 ГБ Direct I/O) | Посл. чтение | 832.1 МБ/с | **1.01 ГБ/с** (пик 1.41) | **+24.3%** |
+| **CPU Benchmark** (`nabu_fullbench`) | 1 поток (Prime) | 329.6 Mops/s | **355.2 Mops/s** (пик 371.8) | **+7.8%..+10.9%** |
+| **RAM STREAM Copy** | Пропускная способность | 17.53 ГБ/с | **18.29 ГБ/с** | **+4.3%** |
+| **RAM Random Latency** | Задержка доступа | 152.1 нс | **147.3 нс** | **-3.2%** |
+| **EROFS Cold Read** | Скорость чтения | 243.4 МБ/с | **625.1 МБ/с** | **2.57x** |
+| **ZRAM (zstd)** | Коэффициент сжатия | lz4 (~2.5:1) | **4.78-4.86:1** | **~2x** |
 
 ---
 
-## Installation
+## Установка
 
-### Option A: Universal AnyKernel3 (Recommended for HyperOS 3 & AOSP)
-1. Download `NabuSuper-Universal-v2.0-AnyKernel3.zip` from [Releases](https://github.com/Tsifrokayf/nabu-super-kernel/releases).
-2. Flash in **Horizon Kernel Flasher**, **Franco Kernel Manager**, **TWRP**, or **OrangeFox**.
-   - Auto-detects **HyperOS/MIUI** (`4.14.180-NabuSuper-v2.0-HOS3`) vs **AOSP 14-17** (`4.14.357-NabuSuper-v2.0-AOSP`).
-   - Automatically installs **NabuSuper Control v2.0** (or queues one-shot install on first boot & copies to `/sdcard/Download/`).
-3. Reboot and grant root access to **NabuSuper** in KernelSU / Magisk.
-4. *(Optional)* Disable or uninstall old `nabu_perf_optimizer` modules; NabuSuper v2.0 handles everything natively in-kernel.
+### Вариант A: Универсальный AnyKernel3 (рекомендуется для HyperOS 3 и AOSP)
+1. Скачайте `NabuSuper-Universal-v2.0-AnyKernel3.zip` в разделе [Releases](https://github.com/Tsifrokayf/nabu-super-kernel/releases).
+2. Прошейте через **Horizon Kernel Flasher**, **Franco Kernel Manager**, **TWRP** или **OrangeFox**:
+   - Установщик сам определит прошивку (**HyperOS/MIUI** -> `4.14.180-HOS3` с `BakaSU 35262 UAPI 5`, **AOSP 14-17** -> `4.14.357-AOSP` с `KernelSU-Next`).
+   - Автоматически установит **NabuSuper Control v2.0** и совместимый **KernelSU Manager** (`KernelSU v3.3.1` для HyperOS или `KernelSU-Next v3.4.2` для AOSP), а также продублирует APK в `/sdcard/Download/`.
+3. Перезагрузите планшет.
+   - *Важно:* если раньше стоял старый неофициальный `KernelSU v1.0.5-legacy (Rissu)` или `v3.3.2`, удалите его и поставьте официальный `KernelSU_v3.3.1_32680-release.apk` из `/sdcard/Download/` (все модули в `/data/adb/modules` и настройки сохранятся). Не обновляйте менеджер на v3.3.2 (`UAPI 7`).
+4. Откройте **KernelSU** -> **Суперпользователь** и выдайте root-доступ приложению **NabuSuper** (1 переключатель).
+5. *(Опционально)* Отключите или удалите старый модуль `nabu_perf_optimizer` - в `NabuSuper v2.0` всё уже встроено в ядро.
 
-### Option B: Fastboot `boot.img` (HyperOS 3 `OS3.0.304.0.WNSCNXM` exact match)
+### Вариант B: Прямая прошивка `boot.img` через Fastboot (HyperOS 3 `OS3.0.304.0.WNSCNXM`)
 ```bash
 fastboot flash boot_a boot_hos3_4.14.180_NabuSuper_v2.0_OS3.0.304.img
 fastboot reboot
 adb install -r NabuSuperControl-v2.0.apk
+adb install -r KernelSU_v3.3.1_32680-release.apk
 ```
 
 ---
 
-## Sysfs API (`/sys/kernel/nabu_super/`)
+## Интерфейс Sysfs (`/sys/kernel/nabu_super/`)
 
-| Node | Mode | Description |
+| Узел | Доступ | Описание |
 |---|---|---|
-| `version` | RO | Engine version (`NabuSuper-v2.0`) |
-| `status` | RO | Live key-value state (`STATE`, `PKG`, `PID`, `TOP_TID`, `GFX_TID`, `BOOST`, `ISOLATION`, `RECLAIMED`, `BOARD_MC`, `DDR_FLOOR`) |
-| `enabled` | RW | `1` / `0` master switch for Auto Game Mode |
-| `core_isolation` | RW | `1` / `0` pin games to CPU 4-7 and exile non-game user apps to CPU 0-2 |
-| `top_boost` | RW | `1` / `0` lock Big 2.42 / Prime 2.96 GHz & DDR 7980 during games |
-| `bg_reclaim` | RW | `1` / `0` compress idle background apps into ZSTD ZRAM on game launch |
-| `reclaim_now` | WO | Write `1` to compress idle background apps immediately |
-| `ddr_floor` | RW | Idle LPDDR4X/GPUBW floor in MB/s (`0`..`7980`, default `6881`) |
-| `max_board_temp_mc` | RW | Thermal boost ceiling in millidegrees C (`38000`..`56000`, default `48000`) |
-| `game_list` | RW | Comma-separated package list forced into Game Mode |
+| `version` | RO | Версия встроенного движка (`NabuSuper-v2.0`) |
+| `status` | RO | Живое состояние (`STATE`, `PKG`, `PID`, `TOP_TID`, `GFX_TID`, `BOOST`, `ISOLATION`, `RECLAIMED`, `BOARD_MC`, `DDR_FLOOR`) |
+| `enabled` | RW | `1` / `0` - включение авто-игрового режима |
+| `core_isolation` | RW | `1` / `0` - изоляция игр на CPU 4-7 и вынос фона на CPU 0-2 |
+| `top_boost` | RW | `1` / `0` - удержание Big 2.42 / Prime 2.96 ГГц и DDR 7980 в играх |
+| `bg_reclaim` | RW | `1` / `0` - сжатие фоновых приложений в ZSTD ZRAM при старте игры |
+| `reclaim_now` | WO | Запись `1` мгновенно сжимает неактивный фон в ZSTD |
+| `ddr_floor` | RW | Порог шины LPDDR4X/GPUBW вне игр в МБ/с (`0`..`7980`, по умолчанию `6881`) |
+| `max_board_temp_mc` | RW | Температурный предел платы в м°C (`38000`..`56000`, по умолчанию `48000`) |
+| `game_list` | RW | Список пакетов через запятую для принудительного игрового режима |
 
 ---
 
-## Repository Structure
+## Структура репозитория
 
-- `patches/nabu_super_tune.c`: built-in kernel hardware tuner & Auto Game Mode engine.
-- `patches/apply_v2_patches.py`: reproducible v2.0 patcher for both `4.14.180` (HOS3) and `4.14.357` (AOSP) source trees.
-- `control-app/`: full Java source, vector drawables, manifest, and zero-Gradle `build.sh` for **NabuSuper Control v2.0**.
-- `configs/`: exact `hos3_v2.config` and `aosp_v2.config` kernel configurations.
-- `anykernel/`: AnyKernel3 flash scripts (`universal`, `hos3`, `aosp`).
+- `patches/nabu_super_tune.c`: встроенный драйвер аппаратного тюнинга и авто-игрового режима.
+- `patches/apply_v2_patches.py`: скрипт воспроизводимого патчинга для веток `4.14.180` (HOS3) и `4.14.357` (AOSP).
+- `control-app/`: полный исходный код Java, векторные иконки, манифест и скрипт сборки `build.sh` без Gradle для **NabuSuper Control v2.0**.
+- `configs/`: точные конфигурации ядра `hos3_v2.config` и `aosp_v2.config`.
+- `anykernel/`: скрипты прошивки AnyKernel3 (`universal`, `hos3`, `aosp`).
 
-## License
+## Лицензия
 
-Kernel patches are licensed under **GPL-2.0-only**; `NabuSuper Control` app is released under **MIT**.
+Патчи ядра распространяются под лицензией **GPL-2.0-only**, приложение **NabuSuper Control** под лицензией **MIT**.

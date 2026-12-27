@@ -372,8 +372,16 @@ if "NabuSuper v2.0: lock UFS max clk" not in ufs_txt:
 else:
     print("  [skip-already] drivers/scsi/ufs/ufshcd.c")
 
-# 14. AOSP 4.14.357 3D GPU SUSFS fix (already present in HOS3)
-if KIND == "aosp":
+# 14. KernelSU / SUSFS compatibility fixes
+if KIND == "hos3":
+    patch_once(
+        "drivers/kernelsu/include/uapi/supercall.h",
+        "KERNEL_SU_UAPI_VERSION = 5;",
+        "static const __u32 KERNEL_SU_UAPI_VERSION = 6;",
+        "static const __u32 KERNEL_SU_UAPI_VERSION = 5;",
+        required=False,
+    )
+elif KIND == "aosp":
     patch_once(
         "drivers/kernelsu/policy/allowlist.c",
         "default_non_root_profile.umount_modules = false;",
