@@ -1,0 +1,6 @@
+control-app/build/
+control-app/*.jks
+*.apk
+*.img
+*.zip
+.DS_Store
