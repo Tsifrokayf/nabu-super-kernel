@@ -53,19 +53,21 @@ public final class MainActivity extends Activity {
     private static final int TAB_OVERVIEW = 0;
     private static final int TAB_GAMES    = 1;
     private static final int TAB_TUNING   = 2;
-    private static final int TAB_DISPLAY  = 3;
+    private static final int TAB_VIDEO    = 3;
+    private static final int TAB_DISPLAY  = 4;
 
     private static final int[] NAV_ICONS = {
             R.drawable.ic_nav_overview,
             R.drawable.ic_nav_games,
             R.drawable.ic_nav_tuning,
+            R.drawable.ic_nav_video,
             R.drawable.ic_nav_display
     };
     private static final String[] NAV_LABELS_FULL = {
-            "Обзор", "Игры", "Режим игры", "Дисплей и питание"
+            "Обзор", "Игры", "Режим игры", "Видео", "Дисплей и питание"
     };
     private static final String[] NAV_LABELS_SHORT = {
-            "Обзор", "Игры", "Режим", "Дисплей"
+            "Обзор", "Игры", "Режим", "Видео", "Дисплей"
     };
 
     private static final class AppEntry {
@@ -104,9 +106,9 @@ public final class MainActivity extends Activity {
     private FrameLayout rootHost;
     private LinearLayout contentColumn;
     private ScrollView contentScroll;
-    private final View[] navButtons = new View[4];
-    private final ImageView[] navIconViews = new ImageView[4];
-    private final TextView[] navLabelViews = new TextView[4];
+    private final View[] navButtons = new View[5];
+    private final ImageView[] navIconViews = new ImageView[5];
+    private final TextView[] navLabelViews = new TextView[5];
     private TextView railStatusSub;
     private TextView railFooterInfo;
     private TextView topBarBadge;
@@ -141,21 +143,48 @@ public final class MainActivity extends Activity {
     private SeekBar tempSeek;
     private TextView tuningReclaimBtn;
 
+    // Video & 4K Eco tab bindings
+    private static final int[][] VIDEO_COLOR_PRESETS = {
+            {256, 256, 256, 255, 255, 255},
+            {256, 245, 228, 258, 260, 255},
+            {256, 254, 256, 282, 266, 260},
+            {256, 224, 184, 248, 252, 244}
+    };
+    private TextView vidStatePill;
+    private TextView vidHeroTitle, vidHeroDesc, vidPowerChip;
+    private TactileSwitch swVideoEco;
+    private TextView vidWatts, vidHzRow, vidVenusRow, vidCpuCapRow, vidGpuCapRow, vidDdrRow;
+    private final List<TextView> vidHzSegBtns = new ArrayList<>();
+    private final List<TextView> vidProfSegBtns = new ArrayList<>();
+    private final List<TextView> vidColorSegBtns = new ArrayList<>();
+    private TextView vidBrowserName, vidBrowserStatus;
+    private TextView vidBroOptBtn, vidBroResetBtn;
+
     // Display & Power tab bindings
+    private static final int[][] KCAL_PRESETS = {
+            {256, 256, 256, 255, 255, 255},
+            {256, 252, 256, 285, 263, 255},
+            {256, 242, 222, 260, 255, 255},
+            {234, 246, 256, 258, 255, 255}
+    };
     private TextView kcalNotice;
     private final List<TextView> kcalPresetBtns = new ArrayList<>();
     private SeekBar sbKcalR, sbKcalG, sbKcalB, sbKcalSat, sbKcalCont, sbKcalVal;
     private TextView tvKcalR, tvKcalG, tvKcalB, tvKcalSat, tvKcalCont, tvKcalVal;
+    private TextView kcalResetBtn, applyAllBtn;
     private TactileSwitch swInputSuspend, swBootApply;
     private TextView tvBatPowerInfo;
     private boolean suppressControlCallbacks = false;
+    private final Object kcalPushLock = new Object();
+    private int[] pendingLiveKcal = null;
+    private boolean liveKcalDraining = false;
 
     private final Runnable pollRunnable = new Runnable() {
         @Override
         public void run() {
             if (!activityVisible) return;
             refreshSnapshot(false);
-            if (currentTab == TAB_OVERVIEW) {
+            if (currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO) {
                 mainHandler.postDelayed(this, 2000);
             }
         }
@@ -337,7 +366,7 @@ public final class MainActivity extends Activity {
         rail.addView(brand);
 
         // Navigation items
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             final int tabIdx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.HORIZONTAL);
@@ -427,7 +456,7 @@ public final class MainActivity extends Activity {
         bar.setPadding(dp(this, 8) + insetLeft, dp(this, 6),
                 dp(this, 8) + insetRight, dp(this, 8) + insetBottom);
 
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             final int tabIdx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
@@ -549,7 +578,7 @@ public final class MainActivity extends Activity {
         applySnapshotToVisibleTab();
 
         mainHandler.removeCallbacks(pollRunnable);
-        if (currentTab == TAB_OVERVIEW && activityVisible) {
+        if ((currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO) && activityVisible) {
             mainHandler.post(pollRunnable);
         } else {
             refreshSnapshot(false);
@@ -557,7 +586,7 @@ public final class MainActivity extends Activity {
     }
 
     private void updateNavSelection() {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             boolean active = (i == currentTab);
             View btn = navButtons[i];
             if (btn == null) continue;
@@ -583,6 +612,7 @@ public final class MainActivity extends Activity {
             case TAB_OVERVIEW: buildOverviewTab(contentColumn); break;
             case TAB_GAMES:    buildGamesTab(contentColumn); break;
             case TAB_TUNING:   buildTuningTab(contentColumn); break;
+            case TAB_VIDEO:    buildVideoTab(contentColumn); break;
             case TAB_DISPLAY:  buildDisplayTab(contentColumn); break;
         }
 
@@ -641,7 +671,7 @@ public final class MainActivity extends Activity {
                 return;
             }
         }
-        showBanner("Менеджер KernelSU не найден. Установите KernelSU v3.3.2 или KernelSU-Next.", 1);
+        showBanner("Менеджер KernelSU не найден. Установите KernelSU v3.3.1 или KernelSU-Next.", 1);
     }
 
     // -------------------------------------------------------------------------
@@ -905,6 +935,14 @@ public final class MainActivity extends Activity {
         manualPkgInput = buildInput("Например: com.miHoYo.GenshinImpact");
         manualPkgInput.setTypeface(MONO_DATA);
         manualPkgInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        manualPkgInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        manualPkgInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                addManualPackage(manualPkgInput.getText().toString());
+                return true;
+            }
+            return false;
+        });
         addRow.addView(manualPkgInput, new LinearLayout.LayoutParams(0, dp(this, 44), 1f));
 
         TextView addBtn = primaryButton(this, "Добавить");
@@ -1436,14 +1474,279 @@ public final class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
-    // Tab 3: Display (KCAL v4) & Power
+    // Tab 3: Video & 4K Hardware Eco
+    // -------------------------------------------------------------------------
+
+    private void buildVideoTab(LinearLayout parent) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(titleText(this, "Видео и 4K Эко"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        vidStatePill = monoDataText(this, "Обычный режим", 12, INK_SECONDARY);
+        vidStatePill.setPadding(dp(this, 12), dp(this, 6), dp(this, 12), dp(this, 6));
+        vidStatePill.setBackground(roundRect(this, BG_SURFACE, BORDER_SUBTLE, 99));
+        header.addView(vidStatePill);
+
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.bottomMargin = dp(this, 18);
+        parent.addView(header, hlp);
+
+        // Hero Eco Mode switch panel
+        LinearLayout hero = surfacePanel(this);
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setOrientation(LinearLayout.VERTICAL);
+        heroTop.setPadding(dp(this, 18), dp(this, 16), dp(this, 18), dp(this, 16));
+
+        vidHeroTitle = new TextView(this);
+        vidHeroTitle.setText("Экономичный просмотр видео до 4K60 HDR");
+        vidHeroTitle.setTextColor(INK_PRIMARY);
+        vidHeroTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        vidHeroTitle.setTypeface(SANS_BOLD);
+        heroTop.addView(vidHeroTitle);
+
+        vidHeroDesc = bodyText(this,
+                "Декодирование VP9, HEVC и H.264 4K60 выполняется аппаратным блоком Qualcomm Venus VPU. " +
+                "Эко-режим снимает принудительный порог DDR 6881, снижает частоту экрана и ограничивает пики CPU и GPU.");
+        LinearLayout.LayoutParams hdlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hdlp.topMargin = dp(this, 4);
+        heroTop.addView(vidHeroDesc, hdlp);
+        hero.addView(heroTop);
+
+        hero.addView(hairline(this, true));
+
+        LinearLayout heroAct = new LinearLayout(this);
+        heroAct.setOrientation(LinearLayout.HORIZONTAL);
+        heroAct.setGravity(Gravity.CENTER_VERTICAL);
+        heroAct.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
+
+        TextView ecoLbl = new TextView(this);
+        ecoLbl.setText("Эко-режим видео 4K");
+        ecoLbl.setTextColor(INK_PRIMARY);
+        ecoLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        ecoLbl.setTypeface(SANS_MEDIUM);
+        heroAct.addView(ecoLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        vidPowerChip = monoDataText(this, "... Вт", 12, INK_SECONDARY);
+        vidPowerChip.setPadding(dp(this, 10), dp(this, 5), dp(this, 10), dp(this, 5));
+        vidPowerChip.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
+        LinearLayout.LayoutParams pclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pclp.rightMargin = dp(this, 14);
+        heroAct.addView(vidPowerChip, pclp);
+
+        swVideoEco = new TactileSwitch(this);
+        swVideoEco.setOnToggleListener(checked -> {
+            if (suppressControlCallbacks) return;
+            toggleVideoEco(checked);
+        });
+        heroAct.addView(swVideoEco);
+        hero.addView(heroAct);
+
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.bottomMargin = dp(this, 16);
+        parent.addView(hero, plp);
+
+        // Telemetry grid: 2 columns on landscape, 1 on portrait
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(isWideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+        LinearLayout leftCol = surfacePanel(this);
+        addPanelHeader(leftCol, "Энергия и экран");
+        vidWatts    = addMetricRow(leftCol, "Потребление батареи", "...");
+        vidHzRow    = addMetricRow(leftCol, "Частота экрана", "...");
+        addMetricRow(leftCol, "Поддержка HDR", "HDR10 · HLG · DV");
+        vidVenusRow = addMetricRow(leftCol, "Venus VPU (HW 4K)", "...");
+
+        LinearLayout rightCol = surfacePanel(this);
+        addPanelHeader(rightCol, "Лимиты видеопрофиля");
+        vidCpuCapRow = addMetricRow(rightCol, "Лимит Big / Prime", "...");
+        vidGpuCapRow = addMetricRow(rightCol, "Лимит Adreno 640", "...");
+        vidDdrRow    = addMetricRow(rightCol, "Шина LPDDR4X", "...");
+        addMetricRow(rightCol, "Аппаратные кодеки", "VP9 4K139 · HEVC · AVC");
+
+        if (isWideLayout) {
+            LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp1.rightMargin = dp(this, 10);
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp2.leftMargin = dp(this, 10);
+            grid.addView(leftCol, lp1);
+            grid.addView(rightCol, lp2);
+        } else {
+            LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp1.bottomMargin = dp(this, 14);
+            grid.addView(leftCol, lp1);
+            grid.addView(rightCol, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.bottomMargin = dp(this, 16);
+        parent.addView(grid, glp);
+
+        // Video Playback & Refresh Controls panel
+        LinearLayout ctlPanel = surfacePanel(this);
+        addPanelHeader(ctlPanel, "Параметры воспроизведения");
+
+        vidHzSegBtns.clear();
+        final String[] hzLabels = {"60 Гц", "Авто 60-120", "120 Гц"};
+        addSegmentedRow(ctlPanel, "Частота обновления экрана", hzLabels, vidHzSegBtns, idx -> {
+            updateSegmentSelection(vidHzSegBtns, idx);
+            if (lastSnap.videoEcoActive) {
+                KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_VIDEO_HZ_MODE, idx).apply();
+            } else {
+                KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_PRE_VIDEO_HZ, idx).apply();
+            }
+            ioExec.execute(() -> {
+                boolean ok = KernelBridge.setRefreshRateMode(idx);
+                mainHandler.post(() -> {
+                    showBanner(ok ? "Частота экрана: " + hzLabels[idx]
+                            : "Не удалось переключить частоту экрана", ok ? 0 : 2);
+                    refreshSnapshot(false);
+                });
+            });
+        });
+        ctlPanel.addView(hairline(this, true));
+
+        vidProfSegBtns.clear();
+        final String[] profLabels = {"Эко 4K", "Баланс 4K", "Макс. эко"};
+        addSegmentedRow(ctlPanel, "Профиль лимитов для Эко-режима", profLabels, vidProfSegBtns, idx -> {
+            KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_VIDEO_PROFILE, idx).apply();
+            updateSegmentSelection(vidProfSegBtns, idx);
+            if (lastSnap.videoEcoActive) {
+                int hz = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_HZ_MODE, 0);
+                ioExec.execute(() -> {
+                    boolean ok = KernelBridge.applyVideoEcoMode(MainActivity.this, true, idx, hz);
+                    mainHandler.post(() -> {
+                        showBanner(ok ? "Применён видеопрофиль: " + profLabels[idx]
+                                : "Ошибка применения видеопрофиля", ok ? 0 : 2);
+                        refreshSnapshot(false);
+                    });
+                });
+            } else {
+                showBanner("Выбран профиль: " + profLabels[idx] + " (включите Эко-режим выше)", 0);
+            }
+        });
+        ctlPanel.addView(hairline(this, true));
+
+        vidColorSegBtns.clear();
+        final String[] vcLabels = {"Стандарт", "Кино D65", "HDR Яркий", "Ночной"};
+        addSegmentedRow(ctlPanel, "Цветовой профиль видео (HWC)", vcLabels, vidColorSegBtns, idx -> {
+            int[] p = VIDEO_COLOR_PRESETS[idx];
+            lastSnap.kcalR = p[0]; lastSnap.kcalG = p[1]; lastSnap.kcalB = p[2];
+            lastSnap.kcalSat = p[3]; lastSnap.kcalCont = p[4]; lastSnap.kcalVal = p[5];
+            updateSegmentSelection(vidColorSegBtns, idx);
+            applyKcalNow("Цветовой профиль видео: " + vcLabels[idx]);
+        });
+
+        LinearLayout.LayoutParams cplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cplp.bottomMargin = dp(this, 16);
+        parent.addView(ctlPanel, cplp);
+
+        // Browser 4K HW Eco Optimizer panel
+        LinearLayout broPanel = surfacePanel(this);
+        addPanelHeader(broPanel, "Браузер: 4K и экономия заряда");
+        vidBrowserName   = addMetricRow(broPanel, "Браузер", "...");
+        vidBrowserStatus = addMetricRow(broPanel, "Состояние флагов", "...");
+        broPanel.addView(hairline(this, true));
+
+        TextView broDesc = bodyText(this,
+                "Включает zero-copy видео, GPU-растеризацию, снятие блокировки Adreno 640, HTTP/3 QUIC, " +
+                "параллельную буферизацию и 60 Гц тик основного потока. Вкладки, история и аккаунт сохраняются.");
+        broDesc.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
+        broPanel.addView(broDesc);
+
+        broPanel.addView(hairline(this, true));
+
+        LinearLayout broFoot = new LinearLayout(this);
+        broFoot.setOrientation(isWideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        broFoot.setGravity(Gravity.END);
+        broFoot.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
+
+        vidBroResetBtn = secondaryButton(this, "Сбросить флаги");
+        vidBroResetBtn.setOnClickListener(v -> runBrowserVideoOpt(false));
+        LinearLayout.LayoutParams brlp = new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isWideLayout) brlp.rightMargin = dp(this, 10);
+        else brlp.bottomMargin = dp(this, 10);
+        broFoot.addView(vidBroResetBtn, brlp);
+
+        vidBroOptBtn = primaryButton(this, "Настроить браузер на 4K Эко");
+        vidBroOptBtn.setOnClickListener(v -> runBrowserVideoOpt(true));
+        broFoot.addView(vidBroOptBtn, new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        broPanel.addView(broFoot);
+        parent.addView(broPanel);
+    }
+
+    private void toggleVideoEco(final boolean enable) {
+        if (enable && !lastSnap.videoEcoActive) {
+            int curHzMode = KernelBridge.inferRefreshMode(lastSnap.refreshMinHz, lastSnap.refreshPeakHz);
+            KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_PRE_VIDEO_HZ, curHzMode).apply();
+        }
+        final int profileIdx = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_PROFILE, 0);
+        final int hzMode = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_HZ_MODE, 0);
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.applyVideoEcoMode(MainActivity.this, enable, profileIdx, hzMode);
+            mainHandler.post(() -> {
+                showBanner(ok
+                        ? (enable ? "Эко-режим видео 4K включён (60 Гц, DDR Авто, Venus HW)"
+                                  : "Эко-режим видео выключен, полная мощность восстановлена")
+                        : "Не удалось переключить Эко-режим видео", ok ? 0 : 2);
+                refreshSnapshot(false);
+            });
+        });
+    }
+
+    private void runBrowserVideoOpt(final boolean enable) {
+        final String pkg = lastSnap.detectedBrowserPkg;
+        if (TextUtils.isEmpty(pkg)) {
+            showBanner("Поддерживаемый Chromium-браузер не найден", 1);
+            return;
+        }
+        if (vidBroOptBtn != null) { vidBroOptBtn.setEnabled(false); vidBroOptBtn.setAlpha(0.55f); }
+        if (vidBroResetBtn != null) { vidBroResetBtn.setEnabled(false); vidBroResetBtn.setAlpha(0.55f); }
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.configureBrowserVideoOpt(MainActivity.this, pkg, enable);
+            mainHandler.post(() -> {
+                showBanner(ok
+                        ? (enable ? "Браузер настроен на 4K Эко (перезапущен для применения)"
+                                  : "Флаги браузера сброшены на стандартные")
+                        : "Не удалось обновить конфигурацию браузера", ok ? 0 : 2);
+                refreshSnapshot(false);
+            });
+        });
+    }
+
+    private int matchVideoColorPreset() {
+        for (int i = 0; i < VIDEO_COLOR_PRESETS.length; i++) {
+            int[] p = VIDEO_COLOR_PRESETS[i];
+            if (lastSnap.kcalR == p[0] && lastSnap.kcalG == p[1] && lastSnap.kcalB == p[2]
+                    && lastSnap.kcalSat == p[3] && lastSnap.kcalCont == p[4] && lastSnap.kcalVal == p[5]) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    // -------------------------------------------------------------------------
+    // Tab 4: Display (HWC / KCAL) & Power
     // -------------------------------------------------------------------------
 
     private void buildDisplayTab(LinearLayout parent) {
         parent.addView(titleText(this, "Дисплей и питание"));
 
         TextView sub = bodyText(this,
-                "Калибровка матрицы KCAL v4 в реальном времени, обход зарядки во время игр и автоприменение настроек.");
+                "Аппаратная калибровка цвета HWC/PCC в реальном времени, обход зарядки во время игр и автоприменение настроек.");
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = dp(this, 6);
@@ -1452,9 +1755,9 @@ public final class MainActivity extends Activity {
 
         // KCAL Panel
         LinearLayout kcalPanel = surfacePanel(this);
-        addPanelHeader(kcalPanel, "Калибровка цвета KCAL v4");
+        addPanelHeader(kcalPanel, "Калибровка цвета (HWC / KCAL)");
 
-        kcalNotice = bodyText(this, "KCAL v4 недоступен в текущем ядре.");
+        kcalNotice = bodyText(this, "Для калибровки цвета требуется доступ root.");
         kcalNotice.setTextColor(STATE_WARN);
         kcalNotice.setPadding(dp(this, 18), dp(this, 10), dp(this, 18), dp(this, 4));
         kcalNotice.setVisibility(View.GONE);
@@ -1462,14 +1765,8 @@ public final class MainActivity extends Activity {
 
         kcalPresetBtns.clear();
         final String[] presetLabels = {"Стандарт", "Насыщенный", "Тёплый", "Холодный"};
-        final int[][] presets = {
-                {256, 256, 256, 255, 255, 255},
-                {256, 252, 256, 275, 260, 255},
-                {256, 246, 232, 258, 255, 255},
-                {238, 248, 256, 255, 255, 255}
-        };
         addSegmentedRow(kcalPanel, "Профили экрана", presetLabels, kcalPresetBtns, idx -> {
-            int[] p = presets[idx];
+            int[] p = KCAL_PRESETS[idx];
             lastSnap.kcalR = p[0]; lastSnap.kcalG = p[1]; lastSnap.kcalB = p[2];
             lastSnap.kcalSat = p[3]; lastSnap.kcalCont = p[4]; lastSnap.kcalVal = p[5];
             updateSegmentSelection(kcalPresetBtns, idx);
@@ -1485,7 +1782,7 @@ public final class MainActivity extends Activity {
         tvKcalR = new TextView(this); sbKcalR = addKcalSlider(slidersWrap, "Красный (R)", 100, 256, tvKcalR);
         tvKcalG = new TextView(this); sbKcalG = addKcalSlider(slidersWrap, "Зелёный (G)", 100, 256, tvKcalG);
         tvKcalB = new TextView(this); sbKcalB = addKcalSlider(slidersWrap, "Синий (B)", 100, 256, tvKcalB);
-        tvKcalSat = new TextView(this); sbKcalSat = addKcalSlider(slidersWrap, "Насыщенность", 224, 340, tvKcalSat);
+        tvKcalSat = new TextView(this); sbKcalSat = addKcalSlider(slidersWrap, "Насыщенность", 128, 355, tvKcalSat);
         tvKcalCont = new TextView(this); sbKcalCont = addKcalSlider(slidersWrap, "Контраст", 224, 320, tvKcalCont);
         tvKcalVal = new TextView(this); sbKcalVal = addKcalSlider(slidersWrap, "Яркость матрицы", 224, 320, tvKcalVal);
         kcalPanel.addView(slidersWrap);
@@ -1495,15 +1792,15 @@ public final class MainActivity extends Activity {
         kFoot.setOrientation(LinearLayout.HORIZONTAL);
         kFoot.setGravity(Gravity.END);
         kFoot.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
-        TextView resetBtn = secondaryButton(this, "Сбросить калибровку");
-        resetBtn.setOnClickListener(v -> {
+        kcalResetBtn = secondaryButton(this, "Сбросить калибровку");
+        kcalResetBtn.setOnClickListener(v -> {
             lastSnap.kcalR = 256; lastSnap.kcalG = 256; lastSnap.kcalB = 256;
             lastSnap.kcalSat = 255; lastSnap.kcalCont = 255; lastSnap.kcalVal = 255;
             updateSegmentSelection(kcalPresetBtns, 0);
             syncKcalSlidersFromSnap();
-            applyKcalNow("Калибровка KCAL сброшена");
+            applyKcalNow("Калибровка цвета сброшена");
         });
-        kFoot.addView(resetBtn);
+        kFoot.addView(kcalResetBtn);
         kcalPanel.addView(kFoot);
 
         LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
@@ -1537,7 +1834,7 @@ public final class MainActivity extends Activity {
         pwrPanel.addView(hairline(this, true));
 
         swBootApply = addSwitchRow(pwrPanel, "Применять при загрузке системы",
-                "Восстанавливает ручной список игр, пороги DDR, AdrenoBoost и KCAL после перезагрузки",
+                "Восстанавливает ручной список игр, пороги DDR, AdrenoBoost и калибровку цвета после перезагрузки",
                 checked -> {
                     KernelBridge.prefs(this).edit().putBoolean(KernelBridge.KEY_BOOT_APPLY, checked).apply();
                     showBanner(checked ? "Автоприменение при загрузке включено"
@@ -1550,15 +1847,15 @@ public final class MainActivity extends Activity {
         pFoot.setOrientation(LinearLayout.HORIZONTAL);
         pFoot.setGravity(Gravity.END);
         pFoot.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
-        TextView applyAllBtn = primaryButton(this, "Применить все настройки");
+        applyAllBtn = primaryButton(this, "Применить все настройки");
         applyAllBtn.setOnClickListener(v -> {
             applyAllBtn.setEnabled(false);
             applyAllBtn.setAlpha(0.55f);
             ioExec.execute(() -> {
                 boolean ok = KernelBridge.applySavedConfig(MainActivity.this);
                 mainHandler.post(() -> {
-                    applyAllBtn.setEnabled(true);
-                    applyAllBtn.setAlpha(1.0f);
+                    applyAllBtn.setEnabled(lastSnap.hasRoot);
+                    applyAllBtn.setAlpha(lastSnap.hasRoot ? 1.0f : 0.42f);
                     showBanner(ok ? "Все сохранённые настройки применены"
                             : "Ошибка применения настроек", ok ? 0 : 2);
                     refreshSnapshot(false);
@@ -1603,24 +1900,65 @@ public final class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 valueView.setText(String.valueOf(minVal + progress));
+                if (!fromUser || suppressControlCallbacks || !lastSnap.hasRoot) return;
+                readSlidersIntoSnap();
+                scheduleLiveKcalPush(lastSnap.kcalR, lastSnap.kcalG, lastSnap.kcalB,
+                        lastSnap.kcalSat, lastSnap.kcalCont, lastSnap.kcalVal);
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
                 if (suppressControlCallbacks) return;
-                lastSnap.kcalR = 100 + sbKcalR.getProgress();
-                lastSnap.kcalG = 100 + sbKcalG.getProgress();
-                lastSnap.kcalB = 100 + sbKcalB.getProgress();
-                lastSnap.kcalSat = 224 + sbKcalSat.getProgress();
-                lastSnap.kcalCont = 224 + sbKcalCont.getProgress();
-                lastSnap.kcalVal = 224 + sbKcalVal.getProgress();
-                updateSegmentSelection(kcalPresetBtns, -1);
-                applyKcalNow("Калибровка KCAL применена");
+                readSlidersIntoSnap();
+                updateSegmentSelection(kcalPresetBtns, matchKcalPreset());
+                applyKcalNow("Калибровка цвета применена");
             }
         });
         row.addView(sb);
         wrap.addView(row);
         return sb;
+    }
+
+    private void scheduleLiveKcalPush(int r, int g, int b, int sat, int cont, int val) {
+        synchronized (kcalPushLock) {
+            pendingLiveKcal = new int[]{r, g, b, sat, cont, val};
+            if (liveKcalDraining) return;
+            liveKcalDraining = true;
+        }
+        ioExec.execute(() -> {
+            while (true) {
+                int[] next;
+                synchronized (kcalPushLock) {
+                    next = pendingLiveKcal;
+                    pendingLiveKcal = null;
+                    if (next == null) {
+                        liveKcalDraining = false;
+                        return;
+                    }
+                }
+                KernelBridge.writeKcal(next[0], next[1], next[2], next[3], next[4], next[5]);
+            }
+        });
+    }
+
+    private int matchKcalPreset() {
+        for (int i = 0; i < KCAL_PRESETS.length; i++) {
+            int[] p = KCAL_PRESETS[i];
+            if (lastSnap.kcalR == p[0] && lastSnap.kcalG == p[1] && lastSnap.kcalB == p[2]
+                    && lastSnap.kcalSat == p[3] && lastSnap.kcalCont == p[4] && lastSnap.kcalVal == p[5]) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void readSlidersIntoSnap() {
+        lastSnap.kcalR = 100 + sbKcalR.getProgress();
+        lastSnap.kcalG = 100 + sbKcalG.getProgress();
+        lastSnap.kcalB = 100 + sbKcalB.getProgress();
+        lastSnap.kcalSat = 128 + sbKcalSat.getProgress();
+        lastSnap.kcalCont = 224 + sbKcalCont.getProgress();
+        lastSnap.kcalVal = 224 + sbKcalVal.getProgress();
     }
 
     private void syncKcalSlidersFromSnap() {
@@ -1629,7 +1967,7 @@ public final class MainActivity extends Activity {
         sbKcalR.setProgress(clamp(lastSnap.kcalR - 100, 0, 156));
         sbKcalG.setProgress(clamp(lastSnap.kcalG - 100, 0, 156));
         sbKcalB.setProgress(clamp(lastSnap.kcalB - 100, 0, 156));
-        sbKcalSat.setProgress(clamp(lastSnap.kcalSat - 224, 0, 116));
+        sbKcalSat.setProgress(clamp(lastSnap.kcalSat - 128, 0, 227));
         sbKcalCont.setProgress(clamp(lastSnap.kcalCont - 224, 0, 96));
         sbKcalVal.setProgress(clamp(lastSnap.kcalVal - 224, 0, 96));
         tvKcalR.setText(String.valueOf(lastSnap.kcalR));
@@ -1644,6 +1982,9 @@ public final class MainActivity extends Activity {
     private void applyKcalNow(final String okMsg) {
         final int r = lastSnap.kcalR, g = lastSnap.kcalG, b = lastSnap.kcalB;
         final int sat = lastSnap.kcalSat, cont = lastSnap.kcalCont, val = lastSnap.kcalVal;
+        synchronized (kcalPushLock) {
+            pendingLiveKcal = null;
+        }
         KernelBridge.prefs(this).edit()
                 .putInt(KernelBridge.KEY_KCAL_R, r)
                 .putInt(KernelBridge.KEY_KCAL_G, g)
@@ -1654,7 +1995,7 @@ public final class MainActivity extends Activity {
                 .apply();
         ioExec.execute(() -> {
             boolean ok = KernelBridge.writeKcal(r, g, b, sat, cont, val);
-            mainHandler.post(() -> showBanner(ok ? okMsg : "Не удалось записать KCAL параметры", ok ? 0 : 2));
+            mainHandler.post(() -> showBanner(ok ? okMsg : "Не удалось применить калибровку цвета", ok ? 0 : 2));
         });
     }
 
@@ -1696,17 +2037,20 @@ public final class MainActivity extends Activity {
 
     private void refreshSnapshot(final boolean syncGameListFromKernel) {
         ioExec.execute(() -> {
-            final KernelBridge.Snapshot s = KernelBridge.readSnapshot();
+            final KernelBridge.Snapshot s = KernelBridge.readSnapshot(MainActivity.this);
             mainHandler.post(() -> {
                 lastSnap = s;
                 if (s.hasRoot && s.hasV2Kernel) {
                     if (syncGameListFromKernel) {
                         Set<String> fromKernel = KernelBridge.parseGameList(s.gameListRaw);
-                        if (!fromKernel.isEmpty()) {
+                        if (!fromKernel.isEmpty() && !fromKernel.equals(selectedGames)) {
                             selectedGames.clear();
                             selectedGames.addAll(fromKernel);
+                            if (currentTab == TAB_GAMES) {
+                                renderGamesList();
+                            }
                         }
-                        KernelBridge.saveConfigFromSnapshot(MainActivity.this, s);
+                        KernelBridge.saveConfigIfUninitialized(MainActivity.this, s);
                     }
                     if (bannerBox != null && bannerBox.getVisibility() == View.VISIBLE
                             && bannerText.getText().toString().contains("root")) {
@@ -1791,9 +2135,9 @@ public final class MainActivity extends Activity {
                 ovReclaimBtn.setAlpha(ready ? 1.0f : 0.42f);
 
                 if (s.hasRoot) {
-                    ovCpu0.setText(s.cpu0MHz + " / 1785 MHz");
-                    ovCpu4.setText(s.cpu4MHz + " / 2419 MHz");
-                    ovCpu7.setText(s.cpu7MHz + " / 2956 MHz");
+                    ovCpu0.setText(s.cpu0MHz + " / " + s.cpu0MaxMHz + " MHz");
+                    ovCpu4.setText(s.cpu4MHz + " / " + s.cpu4MaxMHz + " MHz");
+                    ovCpu7.setText(s.cpu7MHz + " / " + s.cpu7MaxMHz + " MHz");
                     ovGpu.setText(s.gpuCurMHz + " / " + (s.gpuMaxMHz > 0 ? s.gpuMaxMHz : 692) + " MHz");
                     ovAdreno.setText("Уровень " + s.adrenoBoost);
                     ovBus.setText(s.ddrCur + " / " + s.gpubwCur + " MB/s");
@@ -1851,9 +2195,87 @@ public final class MainActivity extends Activity {
                 tempSeek.setAlpha(ready ? 1.0f : 0.42f);
                 tuningReclaimBtn.setEnabled(ready);
                 tuningReclaimBtn.setAlpha(ready ? 1.0f : 0.42f);
+            } else if (currentTab == TAB_VIDEO && swVideoEco != null) {
+                boolean ready = s.hasRoot;
+                float a = ready ? 1.0f : 0.42f;
+                int hzMode = KernelBridge.inferRefreshMode(s.refreshMinHz, s.refreshPeakHz);
+                String hzLabel = hzMode == 0 ? "60 Гц" : (hzMode == 1 ? "Авто 60-120 Гц" : "120 Гц");
+
+                if (!ready) {
+                    vidStatePill.setText("Нужен root");
+                    vidStatePill.setTextColor(INK_MUTED);
+                    vidStatePill.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
+                } else if (s.videoEcoActive) {
+                    vidStatePill.setText("Эко 4K активен");
+                    vidStatePill.setTextColor(STATE_OK);
+                    vidStatePill.setBackground(roundRect(this, STATE_OK_BG, STATE_OK_BORDER, 99));
+                } else {
+                    vidStatePill.setText("Обычный режим");
+                    vidStatePill.setTextColor(INK_SECONDARY);
+                    vidStatePill.setBackground(roundRect(this, BG_SURFACE, BORDER_SUBTLE, 99));
+                }
+
+                swVideoEco.setChecked(s.videoEcoActive, false);
+                swVideoEco.setEnabled(ready);
+
+                if (ready) {
+                    double watts = Math.abs((double) s.batCurrentUa * (double) s.batVoltageUv) / 1e12;
+                    int ma = Math.abs(s.batCurrentUa) / 1000;
+                    String pDir = s.batCurrentUa < 0 ? "Заряд +" : "";
+                    vidWatts.setText(String.format(Locale.US, "%s%.2f Вт · %d мА", pDir, watts, ma));
+                    vidPowerChip.setText(String.format(Locale.US, "%.1f Вт · %s", watts,
+                            hzMode == 0 ? "60 Гц" : (hzMode == 1 ? "Авто" : "120 Гц")));
+                    vidHzRow.setText(hzLabel);
+                    vidVenusRow.setText(s.venusDdrCur > 0
+                            ? ("активен · " + s.venusDdrCur + " MB/s")
+                            : "ожидание · HW 4K60");
+                    vidCpuCapRow.setText(s.cpu4ScaleMaxMHz + " / " + s.cpu7ScaleMaxMHz + " MHz");
+                    vidGpuCapRow.setText(s.gpuMaxMHz + " MHz · Boost " + s.adrenoBoost);
+                    vidDdrRow.setText(s.ddrCur + " MB/s (порог " + (s.ddrFloor == 0 ? "Авто" : String.valueOf(s.ddrFloor)) + ")");
+                } else {
+                    vidWatts.setText("нужен root");
+                    vidPowerChip.setText("нет root");
+                    vidHzRow.setText("нужен root");
+                    vidVenusRow.setText("нужен root");
+                    vidCpuCapRow.setText("нужен root");
+                    vidGpuCapRow.setText("нужен root");
+                    vidDdrRow.setText("нужен root");
+                }
+
+                updateSegmentSelection(vidHzSegBtns, hzMode);
+                for (TextView b : vidHzSegBtns) { b.setEnabled(ready); b.setAlpha(a); }
+
+                int profIdx = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_PROFILE, 0);
+                updateSegmentSelection(vidProfSegBtns, clamp(profIdx, 0, 2));
+                for (TextView b : vidProfSegBtns) { b.setEnabled(ready); b.setAlpha(a); }
+
+                updateSegmentSelection(vidColorSegBtns, matchVideoColorPreset());
+                for (TextView b : vidColorSegBtns) { b.setEnabled(ready); b.setAlpha(a); }
+
+                boolean hasBro = ready && !TextUtils.isEmpty(s.detectedBrowserPkg);
+                vidBrowserName.setText(hasBro ? s.detectedBrowserName : (ready ? "Не обнаружен" : "нужен root"));
+                if (!ready) {
+                    vidBrowserStatus.setText("нужен root");
+                    vidBrowserStatus.setTextColor(INK_MUTED);
+                } else if (!hasBro) {
+                    vidBrowserStatus.setText("Chromium-браузер не найден");
+                    vidBrowserStatus.setTextColor(INK_MUTED);
+                } else if (s.browserVideoOptEnabled) {
+                    vidBrowserStatus.setText("Оптимизирован · 7 флагов 4K HW");
+                    vidBrowserStatus.setTextColor(STATE_OK);
+                } else {
+                    vidBrowserStatus.setText("По умолчанию");
+                    vidBrowserStatus.setTextColor(INK_SECONDARY);
+                }
+                if (vidBroOptBtn != null) { vidBroOptBtn.setEnabled(hasBro); vidBroOptBtn.setAlpha(hasBro ? 1f : 0.42f); }
+                if (vidBroResetBtn != null) {
+                    boolean canReset = hasBro && s.browserVideoOptEnabled;
+                    vidBroResetBtn.setEnabled(canReset);
+                    vidBroResetBtn.setAlpha(canReset ? 1f : 0.42f);
+                }
             } else if (currentTab == TAB_DISPLAY && swInputSuspend != null) {
-                kcalNotice.setVisibility((s.hasRoot && !s.hasKcal) ? View.VISIBLE : View.GONE);
-                boolean kcalOn = s.hasRoot && s.hasKcal;
+                kcalNotice.setVisibility(s.hasRoot ? View.GONE : View.VISIBLE);
+                boolean kcalOn = s.hasRoot;
                 float ka = kcalOn ? 1.0f : 0.42f;
                 sbKcalR.setEnabled(kcalOn); sbKcalR.setAlpha(ka);
                 sbKcalG.setEnabled(kcalOn); sbKcalG.setAlpha(ka);
@@ -1862,7 +2284,10 @@ public final class MainActivity extends Activity {
                 sbKcalCont.setEnabled(kcalOn); sbKcalCont.setAlpha(ka);
                 sbKcalVal.setEnabled(kcalOn); sbKcalVal.setAlpha(ka);
                 for (TextView b : kcalPresetBtns) { b.setEnabled(kcalOn); b.setAlpha(ka); }
+                updateSegmentSelection(kcalPresetBtns, matchKcalPreset());
                 syncKcalSlidersFromSnap();
+                if (kcalResetBtn != null) { kcalResetBtn.setEnabled(kcalOn); kcalResetBtn.setAlpha(ka); }
+                if (applyAllBtn != null) { applyAllBtn.setEnabled(kcalOn); applyAllBtn.setAlpha(ka); }
 
                 if (s.hasRoot) {
                     String stLabel = translateBatStatus(s.batStatus);

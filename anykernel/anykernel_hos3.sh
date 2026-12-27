@@ -2,7 +2,7 @@
 ## NabuSuper v2.0 (4.14.180-NabuSuper-v2.0-HOS3) for Xiaomi Pad 5 (nabu) HyperOS 3 / Android 16
 
 properties() { '
-kernel.string=NabuSuper v2.0 HOS3 4.14.180 (Auto Game Mode 4-7 + 692MHz GPU + DDR/L3/UFS Floors + ZSTD + BBR + KCAL + BakaSU v1.0.0 UAPI7)
+kernel.string=NabuSuper v2.0 HOS3 4.14.180 (Auto Game Mode 4-7 + 692MHz GPU + DDR/L3/UFS Floors + ZSTD + BBR + KCAL + BakaSU 35262 UAPI5)
 do.devicecheck=1
 do.modules=0
 do.systemless=1

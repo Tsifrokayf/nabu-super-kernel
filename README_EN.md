@@ -28,7 +28,7 @@ All hardware overclocks, bus/memory floors, scheduler tuning, and the Auto Game 
 - **Root & SUSFS (3D/Turnip-safe):**
   - **HyperOS 3 (`4.14.180`):** built-in **BakaSU (`35262 / UAPI 5`) + SUSFS v2.3.0** (`umount_modules = false`), fully compatible with official **KernelSU v3.3.1 (`32680-5`)** and `ksud 3.3.1` (stay on v3.3.1; do not upgrade manager to v3.3.2 UAPI 7).
   - **AOSP (`4.14.357`):** built-in **KernelSU-Next v3.3.0 (`33476`) + SUSFS v2.3.0** with `/vendor/lib*` 3D guard, compatible with **KernelSU-Next v3.4.2**.
-- **Bundled `NabuSuperControl-v2.0.apk` (`53 KB`):** adaptive tablet/portrait UI, live telemetry (read-only telemetry works even before granting root, plus one-tap "Open KernelSU" shortcut), searchable installed apps list to add/toggle any game, kernel tuning controls, live KCAL v4 sliders, AC charging bypass (`input_suspend`), and boot-apply.
+- **Bundled `NabuSuperControl-v2.0.apk` (`65 KB`):** 5-tab adaptive tablet/portrait UI (`Overview`, `Games`, `Game Mode`, `Video 4K Eco`, `Display & Power`), live telemetry & wattmeter, searchable installed apps list to add/toggle any game, kernel tuning controls, **Video 4K Eco mode** (Qualcomm Venus VPU 4K60 HDR, 60/Adaptive/120 Hz refresh switch, eco CPU/GPU/DDR caps, HWC cinema/night video color presets, and one-tap 7-flag 4K HW Eco browser optimizer for Yandex Browser / Chrome / Brave / Kiwi / Vivaldi), live **hardware HWC/DSPP PCC 4x4 color calibration** (`SurfaceFlinger 1015`), AC charging bypass (`input_suspend`), and boot-apply.
 
 ---
 

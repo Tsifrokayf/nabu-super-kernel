@@ -3,7 +3,7 @@
 ## Auto-detects HyperOS 3 / MIUI (4.14.180-NabuSuper-v2.0-HOS3) vs Modern AOSP 14-17 (4.14.357-NabuSuper-v2.0-AOSP)
 
 properties() { '
-kernel.string=NabuSuper Universal v2.0 (Auto Game Mode 4-7 + 692MHz + BakaSU v1.0.0 UAPI7 / KSU-Next + Bundled KernelSU & Control APK)
+kernel.string=NabuSuper Universal v2.0 (Auto Game Mode 4-7 + 692MHz + BakaSU 35262 UAPI5 / KSU-Next + Bundled KernelSU & Control APK)
 do.devicecheck=1
 do.modules=0
 do.systemless=1
@@ -64,7 +64,7 @@ rm -f "$AKHOME/Image" "$AKHOME/Image.gz";
 if [ "$TARGET" = "hos3" ]; then
   ui_print " ";
   ui_print "- Detected: HyperOS / MIUI ($REASON)";
-  ui_print "- Selecting: 4.14.180-NabuSuper-v2.0-HOS3 (BakaSU v1.0.0 UAPI7 + Auto Game Mode 4-7)";
+  ui_print "- Selecting: 4.14.180-NabuSuper-v2.0-HOS3 (BakaSU 35262 UAPI5 + Auto Game Mode 4-7)";
   cp -f "$AKHOME/kernels/Image-hos3" "$AKHOME/Image";
   NO_MAGISK_CHECK=1;
 else
