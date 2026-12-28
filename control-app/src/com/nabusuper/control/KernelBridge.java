@@ -289,111 +289,123 @@ public final class KernelBridge {
             } catch (Throwable ignored) {}
         }
         String cmd =
+                "rd() { local _v=''; [ -r \"$2\" ] && IFS= read -r _v < \"$2\" 2>/dev/null; echo \"$1=$_v\"; }\n" +
                 "echo ROOT=1\n" +
-                "echo KREL=$(uname -r)\n" +
+                "rd KREL /proc/sys/kernel/osrelease\n" +
                 "if [ -d /sys/kernel/nabu_super ]; then\n" +
                 "  echo HAS_V2=1\n" +
-                "  echo ENGVER=$(cat /sys/kernel/nabu_super/version 2>/dev/null)\n" +
+                "  rd ENGVER /sys/kernel/nabu_super/version\n" +
                 "  cat /sys/kernel/nabu_super/status 2>/dev/null\n" +
-                "  echo T_EN=$(cat /sys/kernel/nabu_super/enabled 2>/dev/null)\n" +
-                "  echo T_ISO=$(cat /sys/kernel/nabu_super/core_isolation 2>/dev/null)\n" +
-                "  echo T_BST=$(cat /sys/kernel/nabu_super/top_boost 2>/dev/null)\n" +
-                "  echo T_REC=$(cat /sys/kernel/nabu_super/bg_reclaim 2>/dev/null)\n" +
-                "  echo T_DDR=$(cat /sys/kernel/nabu_super/ddr_floor 2>/dev/null)\n" +
-                "  echo T_TMP=$(cat /sys/kernel/nabu_super/max_board_temp_mc 2>/dev/null)\n" +
-                "  echo T_GL=$(cat /sys/kernel/nabu_super/game_list 2>/dev/null)\n" +
+                "  rd T_EN /sys/kernel/nabu_super/enabled\n" +
+                "  rd T_ISO /sys/kernel/nabu_super/core_isolation\n" +
+                "  rd T_BST /sys/kernel/nabu_super/top_boost\n" +
+                "  rd T_REC /sys/kernel/nabu_super/bg_reclaim\n" +
+                "  rd T_DDR /sys/kernel/nabu_super/ddr_floor\n" +
+                "  rd T_TMP /sys/kernel/nabu_super/max_board_temp_mc\n" +
+                "  rd T_GL /sys/kernel/nabu_super/game_list\n" +
                 "  if [ -f /sys/kernel/nabu_super/video_list ]; then\n" +
                 "    echo HAS_V3=1\n" +
-                "    echo T_VL=$(cat /sys/kernel/nabu_super/video_list 2>/dev/null)\n" +
-                "    echo T_AENG=$(cat /sys/kernel/nabu_super/auto_detect_engines 2>/dev/null)\n" +
-                "    echo T_ADAPT=$(cat /sys/kernel/nabu_super/adaptive_boost 2>/dev/null)\n" +
-                "    echo T_DSLP=$(cat /sys/kernel/nabu_super/deep_sleep 2>/dev/null)\n" +
-                "    echo T_VFRC=$(cat /sys/kernel/nabu_super/video_force 2>/dev/null)\n" +
-                "    echo T_VPRF=$(cat /sys/kernel/nabu_super/video_profile 2>/dev/null)\n" +
-                "    echo T_GAB=$(cat /sys/kernel/nabu_super/game_adrenoboost 2>/dev/null)\n" +
+                "    rd T_VL /sys/kernel/nabu_super/video_list\n" +
+                "    rd T_AENG /sys/kernel/nabu_super/auto_detect_engines\n" +
+                "    rd T_ADAPT /sys/kernel/nabu_super/adaptive_boost\n" +
+                "    rd T_DSLP /sys/kernel/nabu_super/deep_sleep\n" +
+                "    rd T_VFRC /sys/kernel/nabu_super/video_force\n" +
+                "    rd T_VPRF /sys/kernel/nabu_super/video_profile\n" +
+                "    rd T_GAB /sys/kernel/nabu_super/game_adrenoboost\n" +
                 "  else\n" +
                 "    echo HAS_V3=0\n" +
                 "  fi\n" +
                 "else\n" +
                 "  echo HAS_V2=0\n" +
                 "fi\n" +
-                "echo CPU0=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq 2>/dev/null)\n" +
-                "echo CPU4=$(cat /sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq 2>/dev/null)\n" +
-                "echo CPU7=$(cat /sys/devices/system/cpu/cpufreq/policy7/scaling_cur_freq 2>/dev/null)\n" +
-                "echo CPU0MAX=$(cat /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq 2>/dev/null)\n" +
-                "echo CPU4MAX=$(cat /sys/devices/system/cpu/cpufreq/policy4/cpuinfo_max_freq 2>/dev/null)\n" +
-                "echo CPU7MAX=$(cat /sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq 2>/dev/null)\n" +
-                "echo CPU4SMAX=$(cat /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq 2>/dev/null)\n" +
-                "echo CPU7SMAX=$(cat /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq 2>/dev/null)\n" +
-                "echo GPUCUR=$(cat /sys/class/kgsl/kgsl-3d0/gpuclk 2>/dev/null)\n" +
-                "echo GPUMAX=$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)\n" +
-                "echo ABST=$(cat /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost 2>/dev/null)\n" +
-                "echo DDRCUR=$(cat /sys/class/devfreq/soc:qcom,cpu-llcc-ddr-bw/cur_freq 2>/dev/null)\n" +
-                "echo GPUBW=$(cat /sys/class/devfreq/soc:qcom,gpubw/cur_freq 2>/dev/null)\n" +
-                "echo VENUSDDR=$(cat /sys/class/devfreq/aa00000.qcom,vidc:venus_bus_ddr/cur_freq 2>/dev/null)\n" +
-                "echo \"ZALGO=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null)\"\n" +
-                "echo \"ZSTAT=$(cat /sys/block/zram0/mm_stat 2>/dev/null)\"\n" +
-                "echo MEMT=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
-                "echo MEMA=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
-                "echo SWAPT=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
-                "echo SWAPF=$(awk '/^SwapFree:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
-                "echo BATLVL=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)\n" +
-                "echo BATTMP=$(cat /sys/class/power_supply/battery/temp 2>/dev/null)\n" +
-                "echo BATCUR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)\n" +
-                "echo BATVLT=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)\n" +
-                "echo BATST=$(cat /sys/class/power_supply/battery/status 2>/dev/null)\n" +
-                "echo BATHLT=$(cat /sys/class/power_supply/battery/health 2>/dev/null)\n" +
-                "echo BATTECH=$(cat /sys/class/power_supply/battery/technology 2>/dev/null)\n" +
-                "BFULL=$(cat /sys/class/power_supply/battery/charge_full 2>/dev/null); [ -z \"$BFULL\" ] && BFULL=$(cat /sys/class/power_supply/bms/charge_full 2>/dev/null)\n" +
-                "BDES=$(cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null); [ -z \"$BDES\" ] && BDES=$(cat /sys/class/power_supply/bms/charge_full_design 2>/dev/null)\n" +
-                "BCYC=$(cat /sys/class/power_supply/battery/cycle_count 2>/dev/null); [ -z \"$BCYC\" ] && BCYC=$(cat /sys/class/power_supply/bms/cycle_count 2>/dev/null)\n" +
-                "echo BATFULL=$BFULL\n" +
-                "echo BATDES=$BDES\n" +
-                "echo BATCYC=$BCYC\n" +
-                "echo BATSOH=$(cat /sys/class/power_supply/bms/soh 2>/dev/null)\n" +
-                "echo BATRES=$(cat /sys/class/power_supply/bms/resistance 2>/dev/null)\n" +
-                "echo BATRAW=$(cat /sys/class/power_supply/bms/capacity_raw 2>/dev/null)\n" +
-                "echo BATOCV=$(cat /sys/class/power_supply/bms/voltage_ocv 2>/dev/null)\n" +
-                "echo BATCHGT=$(cat /sys/class/power_supply/battery/charge_type 2>/dev/null)\n" +
-                "echo BATCAVG=$(cat /sys/class/power_supply/bms/current_avg 2>/dev/null)\n" +
-                "echo BATCCNT=$(cat /sys/class/power_supply/battery/charge_counter 2>/dev/null)\n" +
-                "echo CHGTMP=$(cat /sys/class/power_supply/battery/charger_temp 2>/dev/null)\n" +
-                "echo CHGLIM=$(cat /sys/class/power_supply/battery/charge_control_limit 2>/dev/null)\n" +
-                "echo CHGLMAX=$(cat /sys/class/power_supply/battery/charge_control_limit_max 2>/dev/null)\n" +
-                "echo CHGIMAX=$(cat /sys/class/power_supply/battery/constant_charge_current_max 2>/dev/null)\n" +
-                "echo TTFNOW=$(cat /sys/class/power_supply/bms/time_to_full_now 2>/dev/null)\n" +
-                "echo TTEAVG=$(cat /sys/class/power_supply/bms/time_to_empty_avg 2>/dev/null)\n" +
-                "echo USBON=$(cat /sys/class/power_supply/usb/online 2>/dev/null)\n" +
-                "echo USBV=$(cat /sys/class/power_supply/usb/voltage_now 2>/dev/null)\n" +
-                "echo USBIN=$(cat /sys/class/power_supply/usb/input_current_now 2>/dev/null)\n" +
-                "echo USBISET=$(cat /sys/class/power_supply/usb/input_current_settled 2>/dev/null)\n" +
-                "UCM=$(cat /sys/class/power_supply/usb/pd_current_max 2>/dev/null); [ -z \"$UCM\" ] || [ \"$UCM\" -le 0 ] 2>/dev/null && UCM=$(cat /sys/class/power_supply/usb/current_max 2>/dev/null)\n" +
-                "UVM=$(cat /sys/class/power_supply/usb/pd_voltage_max 2>/dev/null); [ -z \"$UVM\" ] || [ \"$UVM\" -le 0 ] 2>/dev/null && UVM=$(cat /sys/class/power_supply/usb/voltage_max 2>/dev/null)\n" +
-                "echo USBCMAX=$UCM\n" +
-                "echo USBVMAX=$UVM\n" +
-                "echo USBPD=$(cat /sys/class/power_supply/usb/pd_active 2>/dev/null)\n" +
-                "echo USBQC=$(cat /sys/class/power_supply/usb/quick_charge_type 2>/dev/null)\n" +
-                "echo USBRTYPE=$(cat /sys/class/power_supply/usb/real_type 2>/dev/null)\n" +
+                "rd CPU0 /sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq\n" +
+                "rd CPU4 /sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq\n" +
+                "rd CPU7 /sys/devices/system/cpu/cpufreq/policy7/scaling_cur_freq\n" +
+                "rd CPU0MAX /sys/devices/system/cpu/cpufreq/policy0/cpuinfo_max_freq\n" +
+                "rd CPU4MAX /sys/devices/system/cpu/cpufreq/policy4/cpuinfo_max_freq\n" +
+                "rd CPU7MAX /sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq\n" +
+                "rd CPU4SMAX /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq\n" +
+                "rd CPU7SMAX /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq\n" +
+                "rd GPUCUR /sys/class/kgsl/kgsl-3d0/gpuclk\n" +
+                "rd GPUMAX /sys/class/kgsl/kgsl-3d0/max_gpuclk\n" +
+                "rd ABST /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost\n" +
+                "rd DDRCUR /sys/class/devfreq/soc:qcom,cpu-llcc-ddr-bw/cur_freq\n" +
+                "rd GPUBW /sys/class/devfreq/soc:qcom,gpubw/cur_freq\n" +
+                "rd VENUSDDR /sys/class/devfreq/aa00000.qcom,vidc:venus_bus_ddr/cur_freq\n" +
+                "rd ZALGO /sys/block/zram0/comp_algorithm\n" +
+                "rd ZSTAT /sys/block/zram0/mm_stat\n" +
+                "while IFS=': ' read -r _mk _mv _rest; do\n" +
+                "  case \"$_mk\" in\n" +
+                "    MemTotal) echo \"MEMT=$_mv\" ;;\n" +
+                "    MemAvailable) echo \"MEMA=$_mv\" ;;\n" +
+                "    SwapTotal) echo \"SWAPT=$_mv\" ;;\n" +
+                "    SwapFree) echo \"SWAPF=$_mv\"; break ;;\n" +
+                "  esac\n" +
+                "done < /proc/meminfo\n" +
+                "rd BATLVL /sys/class/power_supply/battery/capacity\n" +
+                "rd BATTMP /sys/class/power_supply/battery/temp\n" +
+                "rd BATCUR /sys/class/power_supply/battery/current_now\n" +
+                "rd BATVLT /sys/class/power_supply/battery/voltage_now\n" +
+                "rd BATST /sys/class/power_supply/battery/status\n" +
+                "rd BATHLT /sys/class/power_supply/battery/health\n" +
+                "rd BATTECH /sys/class/power_supply/battery/technology\n" +
+                "BFULL=''; [ -r /sys/class/power_supply/battery/charge_full ] && read -r BFULL < /sys/class/power_supply/battery/charge_full 2>/dev/null\n" +
+                "[ -z \"$BFULL\" ] && [ -r /sys/class/power_supply/bms/charge_full ] && read -r BFULL < /sys/class/power_supply/bms/charge_full 2>/dev/null\n" +
+                "BDES=''; [ -r /sys/class/power_supply/battery/charge_full_design ] && read -r BDES < /sys/class/power_supply/battery/charge_full_design 2>/dev/null\n" +
+                "[ -z \"$BDES\" ] && [ -r /sys/class/power_supply/bms/charge_full_design ] && read -r BDES < /sys/class/power_supply/bms/charge_full_design 2>/dev/null\n" +
+                "BCYC=''; [ -r /sys/class/power_supply/battery/cycle_count ] && read -r BCYC < /sys/class/power_supply/battery/cycle_count 2>/dev/null\n" +
+                "[ -z \"$BCYC\" ] && [ -r /sys/class/power_supply/bms/cycle_count ] && read -r BCYC < /sys/class/power_supply/bms/cycle_count 2>/dev/null\n" +
+                "echo \"BATFULL=$BFULL\"\n" +
+                "echo \"BATDES=$BDES\"\n" +
+                "echo \"BATCYC=$BCYC\"\n" +
+                "rd BATSOH /sys/class/power_supply/bms/soh\n" +
+                "rd BATRES /sys/class/power_supply/bms/resistance\n" +
+                "rd BATRAW /sys/class/power_supply/bms/capacity_raw\n" +
+                "rd BATOCV /sys/class/power_supply/bms/voltage_ocv\n" +
+                "rd BATCHGT /sys/class/power_supply/battery/charge_type\n" +
+                "rd BATCAVG /sys/class/power_supply/bms/current_avg\n" +
+                "rd BATCCNT /sys/class/power_supply/battery/charge_counter\n" +
+                "rd CHGTMP /sys/class/power_supply/battery/charger_temp\n" +
+                "rd CHGLIM /sys/class/power_supply/battery/charge_control_limit\n" +
+                "rd CHGLMAX /sys/class/power_supply/battery/charge_control_limit_max\n" +
+                "rd CHGIMAX /sys/class/power_supply/battery/constant_charge_current_max\n" +
+                "rd TTFNOW /sys/class/power_supply/bms/time_to_full_now\n" +
+                "rd TTEAVG /sys/class/power_supply/bms/time_to_empty_avg\n" +
+                "rd USBON /sys/class/power_supply/usb/online\n" +
+                "rd USBV /sys/class/power_supply/usb/voltage_now\n" +
+                "rd USBIN /sys/class/power_supply/usb/input_current_now\n" +
+                "rd USBISET /sys/class/power_supply/usb/input_current_settled\n" +
+                "UCM=''; [ -r /sys/class/power_supply/usb/pd_current_max ] && read -r UCM < /sys/class/power_supply/usb/pd_current_max 2>/dev/null\n" +
+                "if [ -z \"$UCM\" ] || [ \"$UCM\" -le 0 ] 2>/dev/null; then [ -r /sys/class/power_supply/usb/current_max ] && read -r UCM < /sys/class/power_supply/usb/current_max 2>/dev/null; fi\n" +
+                "UVM=''; [ -r /sys/class/power_supply/usb/pd_voltage_max ] && read -r UVM < /sys/class/power_supply/usb/pd_voltage_max 2>/dev/null\n" +
+                "if [ -z \"$UVM\" ] || [ \"$UVM\" -le 0 ] 2>/dev/null; then [ -r /sys/class/power_supply/usb/voltage_max ] && read -r UVM < /sys/class/power_supply/usb/voltage_max 2>/dev/null; fi\n" +
+                "echo \"USBCMAX=$UCM\"\n" +
+                "echo \"USBVMAX=$UVM\"\n" +
+                "rd USBPD /sys/class/power_supply/usb/pd_active\n" +
+                "rd USBQC /sys/class/power_supply/usb/quick_charge_type\n" +
+                "rd USBRTYPE /sys/class/power_supply/usb/real_type\n" +
                 "if [ -d /sys/class/power_supply/bq2597x-standalone ]; then\n" +
-                "  echo CPEN=$(cat /sys/class/power_supply/bq2597x-standalone/charging_enabled 2>/dev/null)\n" +
-                "  echo CPBV=$(cat /sys/class/power_supply/bq2597x-standalone/ti_bus_voltage 2>/dev/null)\n" +
-                "  echo CPBC=$(cat /sys/class/power_supply/bq2597x-standalone/ti_bus_current 2>/dev/null)\n" +
-                "  echo CPDT=$(cat /sys/class/power_supply/bq2597x-standalone/ti_die_temperature 2>/dev/null)\n" +
+                "  rd CPEN /sys/class/power_supply/bq2597x-standalone/charging_enabled\n" +
+                "  rd CPBV /sys/class/power_supply/bq2597x-standalone/ti_bus_voltage\n" +
+                "  rd CPBC /sys/class/power_supply/bq2597x-standalone/ti_bus_current\n" +
+                "  rd CPDT /sys/class/power_supply/bq2597x-standalone/ti_die_temperature\n" +
                 "fi\n" +
-                "echo INPSUSP=$(cat /sys/class/power_supply/battery/input_suspend 2>/dev/null)\n" +
-                "echo \"UFSVEND=$(cat /sys/block/sda/device/vendor 2>/dev/null | tr -d '\\n')\"\n" +
-                "echo \"UFSMOD=$(cat /sys/block/sda/device/model 2>/dev/null | tr -d '\\n')\"\n" +
-                "echo \"UFSREV=$(cat /sys/block/sda/device/rev 2>/dev/null | tr -d '\\n')\"\n" +
-                "echo UFSERR=$(cat /sys/block/sda/device/ioerr_cnt 2>/dev/null)\n" +
+                "rd INPSUSP /sys/class/power_supply/battery/input_suspend\n" +
+                "rd UFSVEND /sys/block/sda/device/vendor\n" +
+                "rd UFSMOD /sys/block/sda/device/model\n" +
+                "rd UFSREV /sys/block/sda/device/rev\n" +
+                "rd UFSERR /sys/block/sda/device/ioerr_cnt\n" +
                 "UFS_HD=/sys/devices/platform/soc/1d84000.ufshc/health_descriptor\n" +
                 "if [ -d \"$UFS_HD\" ]; then\n" +
-                "  echo UFSLIFA=$(cat \"$UFS_HD/life_time_estimation_a\" 2>/dev/null)\n" +
-                "  echo UFSLIFB=$(cat \"$UFS_HD/life_time_estimation_b\" 2>/dev/null)\n" +
-                "  echo UFSEOL=$(cat \"$UFS_HD/eol_info\" 2>/dev/null)\n" +
+                "  rd UFSLIFA \"$UFS_HD/life_time_estimation_a\"\n" +
+                "  rd UFSLIFB \"$UFS_HD/life_time_estimation_b\"\n" +
+                "  rd UFSEOL \"$UFS_HD/eol_info\"\n" +
                 "fi\n" +
                 "echo \"DFDATA=$(df -k /data 2>/dev/null | tail -n 1)\"\n" +
-                "F2WR=$(cat /sys/fs/f2fs/dm-*/lifetime_write_kbytes /sys/fs/f2fs/sda*/lifetime_write_kbytes 2>/dev/null | head -n 1)\n" +
-                "echo F2FSWR=$F2WR\n" +
+                "F2WR=''; for _fp in /sys/fs/f2fs/dm-*/lifetime_write_kbytes /sys/fs/f2fs/sda*/lifetime_write_kbytes; do\n" +
+                "  [ -r \"$_fp\" ] && read -r F2WR < \"$_fp\" 2>/dev/null && break\n" +
+                "done\n" +
+                "echo \"F2FSWR=$F2WR\"\n" +
                 "BPATH=\"\"\n" +
                 "if [ -f '/data/data/com.yandex.browser.alpha/app_chromium/Local State' ]; then\n" +
                 "  BPKG=com.yandex.browser.alpha; BPATH='/data/data/com.yandex.browser.alpha/app_chromium/Local State'\n" +
@@ -409,7 +421,7 @@ public final class KernelBridge {
                 "  BPKG=com.vivaldi.browser; BPATH='/data/data/com.vivaldi.browser/app_chrome/Local State'\n" +
                 "fi\n" +
                 "if [ -n \"$BPATH\" ]; then\n" +
-                "  echo BRO_PKG=$BPKG\n" +
+                "  echo \"BRO_PKG=$BPKG\"\n" +
                 "  if grep -q 'enable-zero-copy@1' \"$BPATH\" 2>/dev/null && grep -q 'throttle-main-thread-to-60hz@1' \"$BPATH\" 2>/dev/null; then\n" +
                 "    echo BRO_OPT=1\n" +
                 "  else\n" +
@@ -418,12 +430,12 @@ public final class KernelBridge {
                 "fi\n" +
                 "if [ -f /sys/module/msm_drm/parameters/kcal_red ]; then\n" +
                 "  echo KCAL_OK=1\n" +
-                "  echo KR=$(cat /sys/module/msm_drm/parameters/kcal_red 2>/dev/null)\n" +
-                "  echo KG=$(cat /sys/module/msm_drm/parameters/kcal_green 2>/dev/null)\n" +
-                "  echo KB=$(cat /sys/module/msm_drm/parameters/kcal_blue 2>/dev/null)\n" +
-                "  echo KS=$(cat /sys/module/msm_drm/parameters/kcal_sat 2>/dev/null)\n" +
-                "  echo KC=$(cat /sys/module/msm_drm/parameters/kcal_cont 2>/dev/null)\n" +
-                "  echo KV=$(cat /sys/module/msm_drm/parameters/kcal_val 2>/dev/null)\n" +
+                "  rd KR /sys/module/msm_drm/parameters/kcal_red\n" +
+                "  rd KG /sys/module/msm_drm/parameters/kcal_green\n" +
+                "  rd KB /sys/module/msm_drm/parameters/kcal_blue\n" +
+                "  rd KS /sys/module/msm_drm/parameters/kcal_sat\n" +
+                "  rd KC /sys/module/msm_drm/parameters/kcal_cont\n" +
+                "  rd KV /sys/module/msm_drm/parameters/kcal_val\n" +
                 "else\n" +
                 "  echo KCAL_OK=0\n" +
                 "fi\n";

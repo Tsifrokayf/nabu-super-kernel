@@ -86,6 +86,7 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private final ExecutorService pollExec = Executors.newSingleThreadExecutor();
     private final ExecutorService ioExec = Executors.newSingleThreadExecutor();
     private final ExecutorService pmExec = Executors.newSingleThreadExecutor();
     private final ExecutorService otaExec = Executors.newSingleThreadExecutor();
@@ -95,6 +96,7 @@ public final class MainActivity extends Activity {
     private boolean isWideLayout = false;
     private boolean activityVisible = false;
     private boolean initialSnapshotLoaded = false;
+    private volatile boolean pollInFlight = false;
     private volatile int mutationGen = 0;
     private boolean appsLoaded = false;
     private boolean appsLoading = false;
@@ -226,9 +228,6 @@ public final class MainActivity extends Activity {
         public void run() {
             if (!activityVisible) return;
             refreshSnapshot(false);
-            if (currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO || currentTab == TAB_DISPLAY) {
-                mainHandler.postDelayed(this, 2000);
-            }
         }
     };
 
@@ -278,6 +277,7 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         mainHandler.removeCallbacksAndMessages(null);
+        pollExec.shutdownNow();
         ioExec.shutdownNow();
         pmExec.shutdownNow();
         otaExec.shutdownNow();
@@ -3116,44 +3116,52 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshSnapshot(final boolean syncGameListFromKernel) {
+        if (pollInFlight && !syncGameListFromKernel) return;
+        pollInFlight = true;
         final int startGen = mutationGen;
-        ioExec.execute(() -> {
+        pollExec.execute(() -> {
             final KernelBridge.Snapshot s = KernelBridge.readSnapshot(MainActivity.this);
             mainHandler.post(() -> {
-                if (startGen != mutationGen) return;
-                initialSnapshotLoaded = true;
-                lastSnap = s;
-                if (s.hasRoot && s.hasV2Kernel) {
-                    if (syncGameListFromKernel) {
-                        Set<String> fromKernel = KernelBridge.parseGameList(s.gameListRaw);
-                        if (!fromKernel.isEmpty() && !fromKernel.equals(selectedGames)) {
-                            selectedGames.clear();
-                            selectedGames.addAll(fromKernel);
-                            if (currentTab == TAB_GAMES) {
-                                renderGamesList();
-                            }
-                        }
-                        if (s.hasV3Kernel) {
-                            Set<String> vidsKernel = KernelBridge.parseGameList(s.videoListRaw);
-                            if (!vidsKernel.isEmpty() && !vidsKernel.equals(selectedVideos)) {
-                                selectedVideos.clear();
-                                selectedVideos.addAll(vidsKernel);
-                                if (currentTab == TAB_VIDEO) {
-                                    renderVideosList();
+                pollInFlight = false;
+                if (startGen == mutationGen) {
+                    initialSnapshotLoaded = true;
+                    lastSnap = s;
+                    if (s.hasRoot && s.hasV2Kernel) {
+                        if (syncGameListFromKernel) {
+                            Set<String> fromKernel = KernelBridge.parseGameList(s.gameListRaw);
+                            if (!fromKernel.isEmpty() && !fromKernel.equals(selectedGames)) {
+                                selectedGames.clear();
+                                selectedGames.addAll(fromKernel);
+                                if (currentTab == TAB_GAMES) {
+                                    renderGamesList();
                                 }
                             }
+                            if (s.hasV3Kernel) {
+                                Set<String> vidsKernel = KernelBridge.parseGameList(s.videoListRaw);
+                                if (!vidsKernel.isEmpty() && !vidsKernel.equals(selectedVideos)) {
+                                    selectedVideos.clear();
+                                    selectedVideos.addAll(vidsKernel);
+                                    if (currentTab == TAB_VIDEO) {
+                                        renderVideosList();
+                                    }
+                                }
+                            }
+                            KernelBridge.saveConfigIfUninitialized(MainActivity.this, s);
                         }
-                        KernelBridge.saveConfigIfUninitialized(MainActivity.this, s);
+                        if (bannerBox != null && bannerBox.getVisibility() == View.VISIBLE
+                                && bannerText.getText().toString().contains("root")) {
+                            bannerBox.setVisibility(View.GONE);
+                        }
+                    } else if (!TextUtils.isEmpty(s.errorMessage)) {
+                        showBanner(s.errorMessage, s.hasRoot ? 1 : 2);
                     }
-                    if (bannerBox != null && bannerBox.getVisibility() == View.VISIBLE
-                            && bannerText.getText().toString().contains("root")) {
-                        bannerBox.setVisibility(View.GONE);
-                    }
-                } else if (!TextUtils.isEmpty(s.errorMessage)) {
-                    showBanner(s.errorMessage, s.hasRoot ? 1 : 2);
+                    evaluateBatteryCalibration(s);
+                    applySnapshotToVisibleTab();
                 }
-                evaluateBatteryCalibration(s);
-                applySnapshotToVisibleTab();
+                if (activityVisible && (currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO || currentTab == TAB_DISPLAY)) {
+                    mainHandler.removeCallbacks(pollRunnable);
+                    mainHandler.postDelayed(pollRunnable, 2200);
+                }
             });
         });
     }
