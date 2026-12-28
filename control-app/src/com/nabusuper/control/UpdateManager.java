@@ -29,6 +29,9 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
+import static com.nabusuper.control.I18n.t;
+import static com.nabusuper.control.I18n.tf;
+
 /**
  * GitHub Releases OTA updater for NabuSuper Control APK and NabuSuper Kernel (HOS3 & AOSP).
  * Uses SHA-256 verification against SHA256SUMS, automatic boot backup, and live magiskboot repacking
@@ -268,25 +271,29 @@ public final class UpdateManager {
     /** Downloads, verifies SHA-256, and self-installs the Control APK via detached root pm install. */
     public static ActionResult installApkUpdate(Context ctx, ReleaseInfo release, ProgressCallback cb) {
         if (release == null || release.apkAsset == null) {
-            return new ActionResult(false, "В релизе не найден файл NabuSuperControl APK", false);
+            return new ActionResult(false, t(
+                    "В релизе не найден файл NabuSuperControl APK",
+                    "NabuSuperControl APK asset not found in release"), false);
         }
         File otaDir = new File(ctx.getCacheDir(), "ota");
         otaDir.mkdirs();
         File apkFile = new File(otaDir, release.apkAsset.name);
 
         try {
-            cb.onProgress(5, "Скачивание " + release.apkAsset.name + "...");
+            cb.onProgress(5, t("Скачивание ", "Downloading ") + release.apkAsset.name + "...");
             String actualSha = downloadWithSha256(release.apkAsset.url, apkFile, release.apkAsset.size,
                     (pct, dlMb, totMb) -> cb.onProgress(5 + (pct * 70 / 100),
-                            String.format(Locale.US, "Скачивание APK: %d%% (%.2f / %.2f МБ)", pct, dlMb, totMb)));
+                            tf("Скачивание APK: %d%% (%.2f / %.2f МБ)",
+                               "Downloading APK: %d%% (%.2f / %.2f MB)", pct, dlMb, totMb)));
 
             String expected = release.expectedSha256(release.apkAsset.name);
             if (!TextUtils.isEmpty(expected) && !expected.equalsIgnoreCase(actualSha)) {
                 apkFile.delete();
-                return new ActionResult(false,
-                        "Ошибка SHA-256 контрольной суммы APK! Файл повреждён, установка отменена.", false);
+                return new ActionResult(false, t(
+                        "Ошибка SHA-256 контрольной суммы APK! Файл повреждён, установка отменена.",
+                        "APK SHA-256 checksum mismatch! File corrupted, install aborted."), false);
             }
-            cb.onProgress(82, "SHA-256 подтверждён, подготовка установки...");
+            cb.onProgress(82, t("SHA-256 подтверждён, подготовка установки...", "SHA-256 verified, staging install..."));
 
             String src = apkFile.getAbsolutePath().replace("'", "");
             String dlName = release.apkAsset.name.replace("'", "");
@@ -298,10 +305,12 @@ public final class UpdateManager {
                     "echo STAGE_OK\n";
             KernelBridge.ExecResult stage = KernelBridge.runSuLong(copyCmd, 20);
             if (stage.code != 0 || !stage.out.contains("STAGE_OK")) {
-                return new ActionResult(false, "Нет прав root для установки APK (" + stage.out + ")", false);
+                return new ActionResult(false, t(
+                        "Нет прав root для установки APK (" + stage.out + ")",
+                        "Root access required to install APK (" + stage.out + ")"), false);
             }
 
-            cb.onProgress(95, "Установка APK и перезапуск приложения...");
+            cb.onProgress(95, t("Установка APK и перезапуск приложения...", "Installing APK and relaunching app..."));
             // Spawn detached root installer so Android doesn't kill our process mid-install before relaunching!
             String detached =
                     "nohup sh -c 'sleep 1; pm install -r /data/local/tmp/nabusuper_ota.apk >/data/local/tmp/nabu_apk_ota.log 2>&1; " +
@@ -310,11 +319,12 @@ public final class UpdateManager {
             KernelBridge.runSuLong(detached, 10);
             apkFile.delete();
             return new ActionResult(true,
-                    "Обновление " + release.apkAsset.name + " запущено. Приложение перезапустится через пару секунд.",
+                    tf("Обновление %s запущено. Приложение перезапустится через пару секунд.",
+                       "Installing %s. The app will relaunch in a few seconds.", release.apkAsset.name),
                     false);
-        } catch (Throwable t) {
+        } catch (Throwable tErr) {
             apkFile.delete();
-            return new ActionResult(false, "Ошибка обновления APK: " + safeMsg(t), false);
+            return new ActionResult(false, t("Ошибка обновления APK: ", "APK update failed: ") + safeMsg(tErr), false);
         }
     }
 
@@ -324,7 +334,9 @@ public final class UpdateManager {
      */
     public static ActionResult flashKernelUpdate(Context ctx, ReleaseInfo release, ProgressCallback cb) {
         if (release == null || release.preferredKernelAsset() == null) {
-            return new ActionResult(false, "В релизе не найден архив ядра AnyKernel3", false);
+            return new ActionResult(false, t(
+                    "В релизе не найден архив ядра AnyKernel3",
+                    "AnyKernel3 kernel zip not found in release"), false);
         }
         Asset asset = release.preferredKernelAsset();
         File otaDir = new File(ctx.getCacheDir(), "ota");
@@ -335,33 +347,36 @@ public final class UpdateManager {
 
         try {
             // 0. Guard: verify device is Xiaomi Pad 5 (nabu) before touching anything
-            cb.onProgress(2, "Проверка устройства и активного слота...");
+            cb.onProgress(2, t("Проверка устройства и активного слота...", "Checking device and active boot slot..."));
             KernelBridge.ExecResult devCheck = KernelBridge.runSuLong(
                     "echo DEV=$(getprop ro.product.device)/$(getprop ro.product.vendor.device)/$(getprop ro.build.product)\n" +
                     "echo SLOT=$(getprop ro.boot.slot_suffix)\n", 10);
             if (devCheck.code != 0 || !devCheck.out.toLowerCase(Locale.ROOT).contains("nabu")) {
-                return new ActionResult(false,
-                        "Защита от ошибки: устройство не распознано как Xiaomi Pad 5 (nabu) или нет root.", false);
+                return new ActionResult(false, t(
+                        "Защита от ошибки: устройство не распознано как Xiaomi Pad 5 (nabu) или нет root.",
+                        "Safety guard: device not recognized as Xiaomi Pad 5 (nabu) or root missing."), false);
             }
 
             // 1. Download AnyKernel3 zip with streaming SHA-256
-            cb.onProgress(5, "Скачивание " + asset.name + "...");
+            cb.onProgress(5, t("Скачивание ", "Downloading ") + asset.name + "...");
             String actualSha = downloadWithSha256(asset.url, zipFile, asset.size,
                     (pct, dlMb, totMb) -> cb.onProgress(5 + (pct * 60 / 100),
-                            String.format(Locale.US, "Скачивание ядра: %d%% (%.1f / %.1f МБ)", pct, dlMb, totMb)));
+                            tf("Скачивание ядра: %d%% (%.1f / %.1f МБ)",
+                               "Downloading kernel: %d%% (%.1f / %.1f MB)", pct, dlMb, totMb)));
 
             String expected = release.expectedSha256(asset.name);
             if (!TextUtils.isEmpty(expected) && !expected.equalsIgnoreCase(actualSha)) {
-                return new ActionResult(false,
-                        "Ошибка SHA-256 контрольной суммы архива ядра! Прошивка отменена.", false);
+                return new ActionResult(false, t(
+                        "Ошибка SHA-256 контрольной суммы архива ядра! Прошивка отменена.",
+                        "Kernel archive SHA-256 checksum mismatch! Flash aborted."), false);
             }
 
             // 2. Extract kernel & magiskboot from zip, decompress gzip if AOSP Image.gz, verify ARM64 magic
-            cb.onProgress(70, "SHA-256 подтверждён. Распаковка образа ядра...");
+            cb.onProgress(70, t("SHA-256 подтверждён. Распаковка образа ядра...", "SHA-256 verified. Extracting kernel image..."));
             extractAndValidateKernel(zipFile, release.isHos3Branch, rawKernel, mbFile);
 
             // 3. Rooted backup + magiskboot unpack/repack + dd + bit-exact post-flash readback check
-            cb.onProgress(80, "Бэкап текущего boot и пересборка через magiskboot...");
+            cb.onProgress(80, t("Бэкап текущего boot и пересборка через magiskboot...", "Backing up active boot and repacking via magiskboot..."));
             String kPath = rawKernel.getAbsolutePath().replace("'", "");
             String mPath = mbFile.getAbsolutePath().replace("'", "");
             String flashScript =
@@ -404,17 +419,18 @@ public final class UpdateManager {
 
             KernelBridge.ExecResult res = KernelBridge.runSuLong(flashScript, 90);
             if (res.code != 0 || !res.out.contains("FLASH_OK")) {
-                return new ActionResult(false, "Ошибка прошивки ядра: " + res.out, false);
+                return new ActionResult(false, t("Ошибка прошивки ядра: ", "Kernel flash failed: ") + res.out, false);
             }
 
-            cb.onProgress(100, "Ядро прошито и проверено по SHA-256!");
+            cb.onProgress(100, t("Ядро прошито и проверено по SHA-256!", "Kernel flashed and SHA-256 verified!"));
             String branchLabel = release.isHos3Branch ? "HOS3 4.14.180" : "AOSP 4.14.357";
             return new ActionResult(true,
-                    "Ядро NabuSuper " + release.tag + " (" + branchLabel + ") прошито в boot" +
-                    release.activeSlot + " и подтверждено по SHA-256. Резервная копия сохранена в Download.",
+                    tf("Ядро NabuSuper %s (%s) прошито в boot%s и подтверждено по SHA-256. Резервная копия сохранена в Download.",
+                       "NabuSuper %s (%s) kernel flashed to boot%s and verified by SHA-256. Backup saved in Download.",
+                       release.tag, branchLabel, release.activeSlot),
                     true);
-        } catch (Throwable t) {
-            return new ActionResult(false, "Ошибка обновления ядра: " + safeMsg(t), false);
+        } catch (Throwable tErr) {
+            return new ActionResult(false, t("Ошибка обновления ядра: ", "Kernel update failed: ") + safeMsg(tErr), false);
         } finally {
             zipFile.delete();
             rawKernel.delete();
@@ -440,7 +456,9 @@ public final class UpdateManager {
                 if (kEntry == null) kEntry = zf.getEntry("Image");
             }
             if (kEntry == null) {
-                throw new IllegalStateException("Образ ядра не найден внутри архива");
+                throw new IllegalStateException(t(
+                        "Образ ядра не найден внутри архива",
+                        "Kernel image not found inside archive"));
             }
 
             ZipEntry mbEntry = zf.getEntry("tools/magiskboot");
@@ -466,13 +484,17 @@ public final class UpdateManager {
 
             long sz = rawKernelOut.length();
             if (sz < 12L * 1024L * 1024L || sz > 58L * 1024L * 1024L) {
-                throw new IllegalStateException("Некорректный размер образа ядра: " + (sz / (1024 * 1024)) + " МБ");
+                throw new IllegalStateException(tf(
+                        "Некорректный размер образа ядра: %d МБ",
+                        "Invalid kernel image size: %d MB", (sz / (1024 * 1024))));
             }
             byte[] hdr = new byte[64];
             try (FileInputStream fis = new FileInputStream(rawKernelOut)) {
                 int got = fis.read(hdr);
                 if (got < 60 || hdr[56] != 'A' || hdr[57] != 'R' || hdr[58] != 'M' || hdr[59] != 'd') {
-                    throw new IllegalStateException("Неверный заголовок ARM64 Linux Image (нет сигнатуры ARMd)");
+                    throw new IllegalStateException(t(
+                            "Неверный заголовок ARM64 Linux Image (нет сигнатуры ARMd)",
+                            "Invalid ARM64 Linux Image header (missing ARMd magic)"));
                 }
             }
         }
@@ -497,7 +519,7 @@ public final class UpdateManager {
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
-                if (TextUtils.isEmpty(loc)) throw new IllegalStateException("Пустой редирект HTTP " + code);
+                if (TextUtils.isEmpty(loc)) throw new IllegalStateException(t("Пустой редирект HTTP ", "Empty redirect HTTP ") + code);
                 current = loc;
                 continue;
             }
@@ -507,7 +529,7 @@ public final class UpdateManager {
             }
             return conn;
         }
-        throw new IllegalStateException("Слишком много редиректов");
+        throw new IllegalStateException(t("Слишком много редиректов", "Too many redirects"));
     }
 
     private static String httpGetString(String urlStr) throws Exception {
@@ -598,9 +620,9 @@ public final class UpdateManager {
         return out.toString().trim();
     }
 
-    private static String safeMsg(Throwable t) {
-        if (t == null) return "неизвестная ошибка";
-        String m = t.getMessage();
-        return (m != null && !m.trim().isEmpty()) ? m.trim() : t.getClass().getSimpleName();
+    private static String safeMsg(Throwable err) {
+        if (err == null) return t("неизвестная ошибка", "unknown error");
+        String m = err.getMessage();
+        return (m != null && !m.trim().isEmpty()) ? m.trim() : err.getClass().getSimpleName();
     }
 }

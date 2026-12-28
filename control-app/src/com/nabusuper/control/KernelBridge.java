@@ -444,7 +444,9 @@ public final class KernelBridge {
         if (res.code != 0 || !res.out.contains("ROOT=1")) {
             s.hasRoot = false;
             readPublicSysfsFallback(s);
-            s.errorMessage = "Нет прав root (su) для записи настроек. Нажмите «Открыть KernelSU» и выдайте доступ NabuSuper.";
+            s.errorMessage = I18n.t(
+                    "Нет прав root (su) для записи настроек. Нажмите «Открыть KernelSU» и выдайте доступ NabuSuper.",
+                    "Root access (su) is required to write settings. Tap \"Open KernelSU\" and grant access to NabuSuper.");
             return s;
         }
         s.hasRoot = true;
@@ -577,7 +579,9 @@ public final class KernelBridge {
                 : (s.cpu7ScaleMaxMHz > 0 && s.cpu7ScaleMaxMHz <= 2100
                     && s.gpuMaxMHz > 0 && s.gpuMaxMHz <= 510 && s.ddrFloor == 0);
         if (!s.hasV2Kernel) {
-            s.errorMessage = "Узел /sys/kernel/nabu_super не найден. Прошейте ядро NabuSuper v3.0.";
+            s.errorMessage = I18n.t(
+                    "Узел /sys/kernel/nabu_super не найден. Прошейте ядро NabuSuper v3.0.",
+                    "Node /sys/kernel/nabu_super not found. Flash NabuSuper v3.0 kernel.");
         }
         return s;
     }
@@ -793,6 +797,8 @@ public final class KernelBridge {
 
     private static String browserDisplayName(String pkg) {
         if (pkg == null) return "";
+        if ("com.yandex.browser.alpha".equals(pkg)) return I18n.t("Яндекс Браузер Alpha", "Yandex Browser Alpha");
+        if ("com.yandex.browser".equals(pkg)) return I18n.t("Яндекс Браузер", "Yandex Browser");
         for (String[] b : SUPPORTED_BROWSERS) {
             if (b[0].equals(pkg)) return b[2];
         }
