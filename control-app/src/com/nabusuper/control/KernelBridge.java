@@ -2,6 +2,7 @@ package com.nabusuper.control;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.provider.Settings;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -272,6 +273,16 @@ public final class KernelBridge {
             s.kcalSat = p.getInt(KEY_KCAL_SAT, 255);
             s.kcalCont = p.getInt(KEY_KCAL_CONT, 255);
             s.kcalVal = p.getInt(KEY_KCAL_VAL, 255);
+            try {
+                float minHz = Settings.System.getFloat(ctx.getContentResolver(), "min_refresh_rate", 120f);
+                float peakHz = Settings.System.getFloat(ctx.getContentResolver(), "peak_refresh_rate", 120f);
+                s.refreshMinHz = Math.round(minHz);
+                s.refreshPeakHz = Math.round(peakHz);
+            } catch (Throwable ignored) {}
+            try {
+                s.screenBrightness = Settings.System.getInt(
+                        ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
+            } catch (Throwable ignored) {}
         }
         String cmd =
                 "echo ROOT=1\n" +
@@ -365,7 +376,6 @@ public final class KernelBridge {
                 "  echo CPBC=$(cat /sys/class/power_supply/bq2597x-standalone/ti_bus_current 2>/dev/null)\n" +
                 "  echo CPDT=$(cat /sys/class/power_supply/bq2597x-standalone/ti_die_temperature 2>/dev/null)\n" +
                 "fi\n" +
-                "echo SCRBR=$(settings get system screen_brightness 2>/dev/null)\n" +
                 "echo INPSUSP=$(cat /sys/class/power_supply/battery/input_suspend 2>/dev/null)\n" +
                 "echo \"UFSVEND=$(cat /sys/block/sda/device/vendor 2>/dev/null | tr -d '\\n')\"\n" +
                 "echo \"UFSMOD=$(cat /sys/block/sda/device/model 2>/dev/null | tr -d '\\n')\"\n" +
@@ -380,8 +390,6 @@ public final class KernelBridge {
                 "echo \"DFDATA=$(df -k /data 2>/dev/null | tail -n 1)\"\n" +
                 "F2WR=$(cat /sys/fs/f2fs/dm-*/lifetime_write_kbytes /sys/fs/f2fs/sda*/lifetime_write_kbytes 2>/dev/null | head -n 1)\n" +
                 "echo F2FSWR=$F2WR\n" +
-                "echo MINHZ=$(settings get system min_refresh_rate 2>/dev/null)\n" +
-                "echo PEAKHZ=$(settings get system peak_refresh_rate 2>/dev/null)\n" +
                 "BPATH=\"\"\n" +
                 "if [ -f '/data/data/com.yandex.browser.alpha/app_chromium/Local State' ]; then\n" +
                 "  BPKG=com.yandex.browser.alpha; BPATH='/data/data/com.yandex.browser.alpha/app_chromium/Local State'\n" +
@@ -561,7 +569,7 @@ public final class KernelBridge {
     public static boolean writeSysfs(String path, String value) {
         String safeVal = value.replace("'", "");
         String safePath = path.replace("'", "");
-        ExecResult r = runSu("printf '%s' '" + safeVal + "' > '" + safePath + "'");
+        ExecResult r = runSu("printf '%s\\n' '" + safeVal + "' > '" + safePath + "'");
         return r.code == 0;
     }
 
@@ -672,7 +680,10 @@ public final class KernelBridge {
                 .putInt(KEY_VIDEO_PROFILE, profileIdx)
                 .putInt(KEY_VIDEO_HZ_MODE, hzMode)
                 .apply();
-        int restoreHz = p.getInt(KEY_PRE_VIDEO_HZ, 1);
+        int targetHz = enable ? hzMode : p.getInt(KEY_PRE_VIDEO_HZ, 1);
+        String minHz = (targetHz == 2) ? "120.0" : "60.0";
+        String peakHz = (targetHz == 0) ? "60.0" : "120.0";
+        String userHz = (targetHz == 0) ? "60" : "120";
         String cmd =
                 "if [ -f /sys/kernel/nabu_super/video_force ]; then\n" +
                 "  echo " + profileIdx + " > /sys/kernel/nabu_super/video_profile\n" +
@@ -688,10 +699,12 @@ public final class KernelBridge {
                        "  C7=$(cat /sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq 2>/dev/null); [ -n \"$C7\" ] && echo \"$C7\" > /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq 2>/dev/null || true\n" +
                        "  echo 692000000 > /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null || true\n")) +
                 "fi\n" +
+                "settings put system min_refresh_rate " + minHz + "\n" +
+                "settings put system peak_refresh_rate " + peakHz + "\n" +
+                "settings put system user_refresh_rate " + userHz + "\n" +
+                "settings put secure miui_refresh_rate " + userHz + " 2>/dev/null || true\n" +
                 "true\n";
-        boolean ok = runSu(cmd).code == 0;
-        boolean hzOk = setRefreshRateMode(enable ? hzMode : restoreHz);
-        return ok && hzOk;
+        return runSu(cmd).code == 0;
     }
 
     /** Safely patches Chromium Local State enabled_labs_experiments for 4K HW Eco playback. */

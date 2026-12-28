@@ -93,6 +93,7 @@ public final class MainActivity extends Activity {
     private boolean isWideLayout = false;
     private boolean activityVisible = false;
     private boolean initialSnapshotLoaded = false;
+    private volatile int mutationGen = 0;
     private boolean appsLoaded = false;
     private boolean appsLoading = false;
     private boolean showOnlySelected = false;
@@ -1554,6 +1555,8 @@ public final class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(this, 18), dp(this, 14), dp(this, 18), dp(this, 14));
+        row.setBackground(rippleSurface(this, Color.TRANSPARENT, 0, ACCENT_RIPPLE, 0));
+        row.setClickable(true);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -1575,10 +1578,16 @@ public final class MainActivity extends Activity {
 
         row.addView(col, clp);
 
-        TactileSwitch sw = new TactileSwitch(this);
+        final TactileSwitch sw = new TactileSwitch(this);
         sw.setOnToggleListener(checked -> {
             if (suppressControlCallbacks) return;
             onToggle.onToggle(checked);
+        });
+        row.setOnClickListener(v -> {
+            if (!sw.isEnabled()) return;
+            boolean next = !sw.isChecked();
+            sw.setChecked(next, true);
+            if (!suppressControlCallbacks) onToggle.onToggle(next);
         });
         row.addView(sw);
         panel.addView(row);
@@ -1702,6 +1711,8 @@ public final class MainActivity extends Activity {
         heroAct.setOrientation(LinearLayout.HORIZONTAL);
         heroAct.setGravity(Gravity.CENTER_VERTICAL);
         heroAct.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
+        heroAct.setBackground(rippleSurface(this, Color.TRANSPARENT, 0, ACCENT_RIPPLE, 0));
+        heroAct.setClickable(true);
 
         TextView ecoLbl = new TextView(this);
         ecoLbl.setText("Принудительный Эко-режим 4K");
@@ -1722,6 +1733,12 @@ public final class MainActivity extends Activity {
         swVideoEco.setOnToggleListener(checked -> {
             if (suppressControlCallbacks) return;
             toggleVideoEco(checked);
+        });
+        heroAct.setOnClickListener(v -> {
+            if (swVideoEco == null || !swVideoEco.isEnabled()) return;
+            boolean next = !swVideoEco.isChecked();
+            swVideoEco.setChecked(next, true);
+            toggleVideoEco(next);
         });
         heroAct.addView(swVideoEco);
         hero.addView(heroAct);
@@ -1776,8 +1793,12 @@ public final class MainActivity extends Activity {
         vidHzSegBtns.clear();
         final String[] hzLabels = {"60 Гц", "Авто 60-120", "120 Гц"};
         addSegmentedRow(ctlPanel, "Частота обновления экрана", hzLabels, vidHzSegBtns, idx -> {
+            final int gen = ++mutationGen;
+            mainHandler.removeCallbacks(pollRunnable);
             updateSegmentSelection(vidHzSegBtns, idx);
-            if (lastSnap.videoEcoActive) {
+            lastSnap.refreshMinHz = (idx == 2) ? 120 : 60;
+            lastSnap.refreshPeakHz = (idx == 0) ? 60 : 120;
+            if (lastSnap.videoForce) {
                 KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_VIDEO_HZ_MODE, idx).apply();
             } else {
                 KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_PRE_VIDEO_HZ, idx).apply();
@@ -1785,9 +1806,10 @@ public final class MainActivity extends Activity {
             ioExec.execute(() -> {
                 boolean ok = KernelBridge.setRefreshRateMode(idx);
                 mainHandler.post(() -> {
+                    if (gen != mutationGen) return;
                     showBanner(ok ? "Частота экрана: " + hzLabels[idx]
                             : "Не удалось переключить частоту экрана", ok ? 0 : 2);
-                    refreshSnapshot(false);
+                    if (activityVisible) mainHandler.postDelayed(pollRunnable, 1200);
                 });
             });
         });
@@ -1796,6 +1818,8 @@ public final class MainActivity extends Activity {
         vidProfSegBtns.clear();
         final String[] profLabels = {"Эко 4K", "Баланс 4K", "Макс. эко"};
         addSegmentedRow(ctlPanel, "Профиль усыпления ядер для видео", profLabels, vidProfSegBtns, idx -> {
+            final int gen = ++mutationGen;
+            mainHandler.removeCallbacks(pollRunnable);
             KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_VIDEO_PROFILE, idx).apply();
             lastSnap.videoProfile = idx;
             updateSegmentSelection(vidProfSegBtns, idx);
@@ -1810,9 +1834,10 @@ public final class MainActivity extends Activity {
                     ok = true;
                 }
                 mainHandler.post(() -> {
+                    if (gen != mutationGen) return;
                     showBanner(ok ? "Видеопрофиль: " + profLabels[idx]
                             : "Ошибка применения видеопрофиля", ok ? 0 : 2);
-                    refreshSnapshot(false);
+                    if (activityVisible) mainHandler.postDelayed(pollRunnable, 1200);
                 });
             });
         });
@@ -2159,20 +2184,36 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleVideoEco(final boolean enable) {
-        if (enable && !lastSnap.videoEcoActive) {
+        final int gen = ++mutationGen;
+        mainHandler.removeCallbacks(pollRunnable);
+
+        if (enable && !lastSnap.videoForce) {
             int curHzMode = KernelBridge.inferRefreshMode(lastSnap.refreshMinHz, lastSnap.refreshPeakHz);
             KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_PRE_VIDEO_HZ, curHzMode).apply();
         }
+        lastSnap.videoForce = enable;
+        lastSnap.videoEcoActive = enable;
+        if (!enable && "VIDEO".equalsIgnoreCase(lastSnap.state) && "manual-video".equals(lastSnap.activePkg)) {
+            lastSnap.state = "NORMAL";
+            lastSnap.activePkg = "none";
+        }
+        applySnapshotToVisibleTab();
+
         final int profileIdx = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_PROFILE, 0);
         final int hzMode = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_HZ_MODE, 0);
         ioExec.execute(() -> {
             boolean ok = KernelBridge.applyVideoEcoMode(MainActivity.this, enable, profileIdx, hzMode);
             mainHandler.post(() -> {
+                if (gen != mutationGen) return;
                 showBanner(ok
-                        ? (enable ? "Эко-режим видео 4K включён (60 Гц, DDR Авто, Venus HW)"
-                                  : "Эко-режим видео выключен, полная мощность восстановлена")
+                        ? (enable ? "Принудительный Эко-режим 4K включён"
+                                  : "Принудительный режим выключен (авто-режим ядра активен)")
                         : "Не удалось переключить Эко-режим видео", ok ? 0 : 2);
-                refreshSnapshot(false);
+                // Delay next poll slightly so kernel poll thread finishes VIDEO -> NORMAL transition
+                mainHandler.removeCallbacks(pollRunnable);
+                if (activityVisible) {
+                    mainHandler.postDelayed(pollRunnable, 1700);
+                }
             });
         });
     }
@@ -2369,18 +2410,7 @@ public final class MainActivity extends Activity {
 
         swInputSuspend = addSwitchRow(pwrPanel, "Обход зарядки от адаптера",
                 "Останавливает заряд батареи при работе от сети (input_suspend), снижая нагрев в долгих сессиях",
-                checked -> {
-                    int v = checked ? 1 : 0;
-                    KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_INPUT_SUSPEND, v).apply();
-                    lastSnap.inputSuspend = v;
-                    ioExec.execute(() -> {
-                        boolean ok = KernelBridge.writeSysfs(
-                                "/sys/class/power_supply/battery/input_suspend", String.valueOf(v));
-                        mainHandler.post(() -> showBanner(ok
-                                ? (checked ? "Обход зарядки включён" : "Обычная зарядка восстановлена")
-                                : "Не удалось изменить input_suspend", ok ? 0 : 2));
-                    });
-                });
+                checked -> applyInputSuspend(checked));
 
         pwrPanel.addView(hairline(this, true));
 
@@ -2707,10 +2737,13 @@ public final class MainActivity extends Activity {
     // -------------------------------------------------------------------------
 
     private void toggleKernelBool(final String node, final String prefKey, final boolean checked) {
+        final int gen = ++mutationGen;
+        mainHandler.removeCallbacks(pollRunnable);
         KernelBridge.prefs(this).edit().putBoolean(prefKey, checked).apply();
         ioExec.execute(() -> {
             boolean ok = KernelBridge.writeNabuNode(node, checked ? "1" : "0");
             mainHandler.post(() -> {
+                if (gen != mutationGen) return;
                 if (!ok) showBanner("Не удалось обновить /sys/kernel/nabu_super/" + node, 2);
                 refreshSnapshot(false);
             });
@@ -2739,9 +2772,11 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshSnapshot(final boolean syncGameListFromKernel) {
+        final int startGen = mutationGen;
         ioExec.execute(() -> {
             final KernelBridge.Snapshot s = KernelBridge.readSnapshot(MainActivity.this);
             mainHandler.post(() -> {
+                if (startGen != mutationGen) return;
                 initialSnapshotLoaded = true;
                 lastSnap = s;
                 if (s.hasRoot && s.hasV2Kernel) {
@@ -3737,46 +3772,68 @@ public final class MainActivity extends Activity {
         pwrAdviceBox.addView(card, clp);
     }
 
-    private void quickEnableBypass() {
-        KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_INPUT_SUSPEND, 1).apply();
+    private void applyInputSuspend(final boolean enable) {
+        final int gen = ++mutationGen;
+        mainHandler.removeCallbacks(pollRunnable);
+        final int v = enable ? 1 : 0;
+        KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_INPUT_SUSPEND, v).apply();
+        lastSnap.inputSuspend = v;
+        applySnapshotToVisibleTab();
+
         ioExec.execute(() -> {
-            boolean ok = KernelBridge.writeSysfs("/sys/class/power_supply/battery/input_suspend", "1");
+            boolean ok = KernelBridge.writeSysfs(
+                    "/sys/class/power_supply/battery/input_suspend", String.valueOf(v));
             mainHandler.post(() -> {
-                showBanner(ok ? "Обход зарядки включён" : "Не удалось включить обход зарядки", ok ? 0 : 2);
-                refreshSnapshot(false);
+                if (gen != mutationGen) return;
+                showBanner(ok
+                        ? (enable ? "Обход зарядки включён (input_suspend=1)"
+                                  : "Обычная зарядка восстановлена (input_suspend=0)")
+                        : "Не удалось изменить input_suspend", ok ? 0 : 2);
+                mainHandler.removeCallbacks(pollRunnable);
+                if (activityVisible) {
+                    mainHandler.postDelayed(pollRunnable, 1200);
+                }
             });
         });
+    }
+
+    private void quickEnableBypass() {
+        applyInputSuspend(true);
     }
 
     private void quickDisableBypass() {
-        KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_INPUT_SUSPEND, 0).apply();
-        ioExec.execute(() -> {
-            boolean ok = KernelBridge.writeSysfs("/sys/class/power_supply/battery/input_suspend", "0");
-            mainHandler.post(() -> {
-                showBanner(ok ? "Обычная зарядка восстановлена" : "Не удалось отключить обход зарядки", ok ? 0 : 2);
-                refreshSnapshot(false);
-            });
-        });
+        applyInputSuspend(false);
     }
 
     private void quickSetAutoHz() {
+        final int gen = ++mutationGen;
+        mainHandler.removeCallbacks(pollRunnable);
         KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_PRE_VIDEO_HZ, 1).apply();
+        lastSnap.refreshMinHz = 60;
+        lastSnap.refreshPeakHz = 120;
+        applySnapshotToVisibleTab();
         ioExec.execute(() -> {
             boolean ok = KernelBridge.setRefreshRateMode(1);
             mainHandler.post(() -> {
+                if (gen != mutationGen) return;
                 showBanner(ok ? "Частота экрана переключена на Авто 60-120 Гц" : "Ошибка переключения частоты", ok ? 0 : 2);
-                refreshSnapshot(false);
+                if (activityVisible) mainHandler.postDelayed(pollRunnable, 1200);
             });
         });
     }
 
     private void quickResetDdrFloor() {
+        final int gen = ++mutationGen;
+        mainHandler.removeCallbacks(pollRunnable);
         KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_DDR_FLOOR, 0).apply();
+        lastSnap.ddrFloor = 0;
+        applySnapshotToVisibleTab();
         ioExec.execute(() -> {
             boolean ok = KernelBridge.writeNabuNode("ddr_floor", "0");
             mainHandler.post(() -> {
+                if (gen != mutationGen) return;
                 showBanner(ok ? "Порог шины LPDDR4X сброшен в Авто (0)" : "Ошибка записи ddr_floor", ok ? 0 : 2);
-                refreshSnapshot(false);
+                if (activityVisible) mainHandler.postDelayed(pollRunnable, 1200);
             });
         });
     }
