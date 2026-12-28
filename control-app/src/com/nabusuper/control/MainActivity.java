@@ -22,6 +22,7 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -91,13 +92,17 @@ public final class MainActivity extends Activity {
     private int currentTab = TAB_OVERVIEW;
     private boolean isWideLayout = false;
     private boolean activityVisible = false;
+    private boolean initialSnapshotLoaded = false;
     private boolean appsLoaded = false;
     private boolean appsLoading = false;
     private boolean showOnlySelected = false;
     private String searchQuery = "";
+    private boolean showOnlySelectedVideos = false;
+    private String videoSearchQuery = "";
 
     private KernelBridge.Snapshot lastSnap = new KernelBridge.Snapshot();
     private final Set<String> selectedGames = new LinkedHashSet<>();
+    private final Set<String> selectedVideos = new LinkedHashSet<>();
     private final List<AppEntry> installedApps = new ArrayList<>();
 
     private int insetTop = 0, insetBottom = 0, insetLeft = 0, insetRight = 0;
@@ -128,6 +133,10 @@ public final class MainActivity extends Activity {
     private TextView ovReclaimBtn;
     private TextView ovCpu0, ovCpu4, ovCpu7, ovGpu, ovAdreno, ovBus;
     private TextView ovRam, ovZram, ovReclaimed, ovBoard, ovBattery, ovGamesCount;
+    private TextView ovBatHealthBadge, ovBatCapRow, ovBatCyclesRow, ovBatVoltRow, ovBatChargerRow, ovBatResRow;
+    private View ovBatBarFill, ovBatBarRest;
+    private TextView ovMemHealthBadge, ovUfsModelRow, ovUfsWearRow, ovUfsEolRow, ovStorageDataRow, ovRamHealthRow;
+    private View ovMemBarFill, ovMemBarRest;
 
     // Games tab bindings
     private LinearLayout gamesListContainer;
@@ -136,7 +145,8 @@ public final class MainActivity extends Activity {
     private TextView manualErrText;
 
     // Tuning tab bindings
-    private TactileSwitch swEnabled, swIsolation, swTopBoost, swBgReclaim;
+    private TactileSwitch swEnabled, swAdaptiveBoost, swDeepSleep, swAutoEngines;
+    private TactileSwitch swIsolation, swTopBoost, swBgReclaim;
     private final List<TextView> ddrSegBtns = new ArrayList<>();
     private final List<TextView> adrenoSegBtns = new ArrayList<>();
     private TextView tempReadout;
@@ -153,12 +163,16 @@ public final class MainActivity extends Activity {
     private TextView vidStatePill;
     private TextView vidHeroTitle, vidHeroDesc, vidPowerChip;
     private TactileSwitch swVideoEco;
-    private TextView vidWatts, vidHzRow, vidVenusRow, vidCpuCapRow, vidGpuCapRow, vidDdrRow;
+    private TextView vidWatts, vidHzRow, vidVenusRow, vidCpuCapRow, vidGpuCapRow, vidDdrRow, vidCoresRow;
     private final List<TextView> vidHzSegBtns = new ArrayList<>();
     private final List<TextView> vidProfSegBtns = new ArrayList<>();
     private final List<TextView> vidColorSegBtns = new ArrayList<>();
     private TextView vidBrowserName, vidBrowserStatus;
     private TextView vidBroOptBtn, vidBroResetBtn;
+    private LinearLayout videosListContainer;
+    private TextView vidFilterAllBtn, vidFilterSelBtn;
+    private EditText vidManualInput;
+    private TextView vidManualErr;
 
     // Display & Power tab bindings
     private static final int[][] KCAL_PRESETS = {
@@ -174,6 +188,20 @@ public final class MainActivity extends Activity {
     private TextView kcalResetBtn, applyAllBtn;
     private TactileSwitch swInputSuspend, swBootApply;
     private TextView tvBatPowerInfo;
+    // Live Charger & Discharge Analytics bindings (Tab 4)
+    private TextView pwrStateBadge;
+    private TextView pwrInHeroVal, pwrInHeroSub;
+    private TextView pwrBatHeroVal, pwrBatHeroSub;
+    private TextView pwrProtoRow, pwrSysLoadRow, pwrRateEtaRow, pwrThermRow;
+    private LinearLayout pwrAdviceBox;
+    private boolean lastWasCharging = false;
+    private final List<Double> pwrSessionWatts = new ArrayList<>();
+    private double pwrSessionMinW = Double.MAX_VALUE;
+    private double pwrSessionPeakW = 0.0;
+    private TextView calStateBadge, calGuideText;
+    private View calBarFill, calBarRest;
+    private TextView calLiveRow, calCapDeltaRow, calPhaseRow;
+    private TextView calPrimaryBtn, calSkipBtn, calResetStatsBtn;
     private boolean suppressControlCallbacks = false;
     private final Object kcalPushLock = new Object();
     private int[] pendingLiveKcal = null;
@@ -184,7 +212,7 @@ public final class MainActivity extends Activity {
         public void run() {
             if (!activityVisible) return;
             refreshSnapshot(false);
-            if (currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO) {
+            if (currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO || currentTab == TAB_DISPLAY) {
                 mainHandler.postDelayed(this, 2000);
             }
         }
@@ -198,6 +226,11 @@ public final class MainActivity extends Activity {
                 .getString(KernelBridge.KEY_GAME_LIST, KernelBridge.DEFAULT_GAMES);
         selectedGames.clear();
         selectedGames.addAll(KernelBridge.parseGameList(savedList));
+
+        String savedVidList = KernelBridge.prefs(this)
+                .getString(KernelBridge.KEY_VIDEO_LIST, KernelBridge.DEFAULT_VIDEOS);
+        selectedVideos.clear();
+        selectedVideos.addAll(KernelBridge.parseGameList(savedVidList));
 
         rootHost = new FrameLayout(this);
         rootHost.setBackgroundColor(BG_CANVAS);
@@ -578,7 +611,9 @@ public final class MainActivity extends Activity {
         applySnapshotToVisibleTab();
 
         mainHandler.removeCallbacks(pollRunnable);
-        if ((currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO) && activityVisible) {
+        boolean calOn = KernelBridge.prefs(this).getBoolean(KernelBridge.KEY_CAL_ACTIVE, false);
+        updateCalibrationWakeLock(calOn && currentTab == TAB_DISPLAY);
+        if ((currentTab == TAB_OVERVIEW || currentTab == TAB_VIDEO || currentTab == TAB_DISPLAY) && activityVisible) {
             mainHandler.post(pollRunnable);
         } else {
             refreshSnapshot(false);
@@ -807,7 +842,56 @@ public final class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        parent.addView(grid);
+        LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gridLp.bottomMargin = dp(this, 18);
+        parent.addView(grid, gridLp);
+
+        // Hardware Health row: Battery Health + Memory & UFS Storage Health
+        LinearLayout healthGrid = new LinearLayout(this);
+        healthGrid.setOrientation(isWideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+        LinearLayout batHealthCol = surfacePanel(this);
+        ovBatHealthBadge = addPanelHeaderWithBadge(batHealthCol, "Здоровье батареи", "...");
+        View[] batBar = addHealthBar(batHealthCol);
+        ovBatBarFill = batBar[0];
+        ovBatBarRest = batBar[1];
+        ovBatCapRow     = addMetricRow(batHealthCol, "Факт. / заводская ёмкость", "...");
+        ovBatCyclesRow  = addMetricRow(batHealthCol, "Циклы и статус BMS", "...");
+        ovBatChargerRow = addMetricRow(batHealthCol, "Зарядка (вход)", "...");
+        ovBatVoltRow    = addMetricRow(batHealthCol, "Батарея (напр. / нетто)", "...");
+        ovBatResRow     = addMetricRow(batHealthCol, "Внутр. сопротивление", "...");
+
+        LinearLayout memHealthCol = surfacePanel(this);
+        ovMemHealthBadge = addPanelHeaderWithBadge(memHealthCol, "Здоровье памяти (UFS / ОЗУ)", "...");
+        View[] memBar = addHealthBar(memHealthCol);
+        ovMemBarFill = memBar[0];
+        ovMemBarRest = memBar[1];
+        ovUfsModelRow    = addMetricRow(memHealthCol, "Накопитель UFS", "...");
+        ovUfsWearRow     = addMetricRow(memHealthCol, "Ресурс NAND (SLC / TLC)", "...");
+        ovUfsEolRow      = addMetricRow(memHealthCol, "Резерв (Pre-EOL)", "...");
+        ovStorageDataRow = addMetricRow(memHealthCol, "Хранилище /data", "...");
+        ovRamHealthRow   = addMetricRow(memHealthCol, "ОЗУ и Swap / ZRAM", "...");
+
+        if (isWideLayout) {
+            LinearLayout.LayoutParams hlp1 = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            hlp1.rightMargin = dp(this, 10);
+            LinearLayout.LayoutParams hlp2 = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            hlp2.leftMargin = dp(this, 10);
+            healthGrid.addView(batHealthCol, hlp1);
+            healthGrid.addView(memHealthCol, hlp2);
+        } else {
+            LinearLayout.LayoutParams hlp1 = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hlp1.bottomMargin = dp(this, 14);
+            healthGrid.addView(batHealthCol, hlp1);
+            healthGrid.addView(memHealthCol, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        parent.addView(healthGrid);
     }
 
     private void addPanelHeader(LinearLayout panel, String heading) {
@@ -815,6 +899,77 @@ public final class MainActivity extends Activity {
         h.setPadding(dp(this, 18), dp(this, 14), dp(this, 18), dp(this, 12));
         panel.addView(h);
         panel.addView(hairline(this, true));
+    }
+
+    private TextView addPanelHeaderWithBadge(LinearLayout panel, String heading, String initialBadge) {
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        hdr.setPadding(dp(this, 18), dp(this, 12), dp(this, 14), dp(this, 11));
+
+        TextView h = sectionHeading(this, heading);
+        hdr.addView(h, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView badge = monoDataText(this, initialBadge, 11.5f, INK_SECONDARY);
+        badge.setPadding(dp(this, 10), dp(this, 4), dp(this, 10), dp(this, 4));
+        badge.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
+        hdr.addView(badge);
+
+        panel.addView(hdr);
+        panel.addView(hairline(this, true));
+        return badge;
+    }
+
+    private View[] addHealthBar(LinearLayout panel) {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.HORIZONTAL);
+        wrap.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 6));
+
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        track.setWeightSum(100f);
+        track.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
+        track.setPadding(dp(this, 1), dp(this, 1), dp(this, 1), dp(this, 1));
+
+        View fill = new View(this);
+        fill.setBackground(roundRect(this, STATE_OK, 0, 99));
+        View rest = new View(this);
+        track.addView(fill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 50f));
+        track.addView(rest, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 50f));
+
+        wrap.addView(track, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(this, 8)));
+        panel.addView(wrap);
+        return new View[]{fill, rest};
+    }
+
+    private void updateHealthBar(View fill, View rest, int pct, int color) {
+        if (fill == null || rest == null) return;
+        int clamped = clamp(pct, 0, 100);
+        fill.setBackground(roundRect(this, color, 0, 99));
+        ((LinearLayout.LayoutParams) fill.getLayoutParams()).weight = clamped;
+        ((LinearLayout.LayoutParams) rest.getLayoutParams()).weight = 100 - clamped;
+        fill.requestLayout();
+        rest.requestLayout();
+    }
+
+    private void styleHealthBadge(TextView badge, String text, int tier) {
+        if (badge == null) return;
+        // tier: 0 = ok, 1 = warn, 2 = err, -1 = neutral
+        badge.setText(text);
+        if (tier == 0) {
+            badge.setTextColor(STATE_OK);
+            badge.setBackground(roundRect(this, STATE_OK_BG, STATE_OK_BORDER, 99));
+        } else if (tier == 1) {
+            badge.setTextColor(STATE_WARN);
+            badge.setBackground(roundRect(this, STATE_WARN_BG, STATE_WARN_BORDER, 99));
+        } else if (tier == 2) {
+            badge.setTextColor(STATE_ERR);
+            badge.setBackground(roundRect(this, STATE_ERR_BG, STATE_ERR_BORDER, 99));
+        } else {
+            badge.setTextColor(INK_SECONDARY);
+            badge.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
+        }
     }
 
     private TextView addMetricRow(LinearLayout panel, String label, String initial) {
@@ -831,7 +986,9 @@ public final class MainActivity extends Activity {
         k.setTextColor(INK_SECONDARY);
         k.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         k.setTypeface(SANS_REGULAR);
-        row.addView(k, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        klp.rightMargin = dp(this, 12);
+        row.addView(k, klp);
 
         TextView v = monoDataText(this, initial, 13, INK_PRIMARY);
         v.setGravity(Gravity.END);
@@ -849,8 +1006,8 @@ public final class MainActivity extends Activity {
         parent.addView(titleText(this, "Игры и приложения"));
 
         TextView sub = bodyText(this,
-                "Игры на Unity, Unreal, Godot, SDL2 и DXVK определяются автоматически. " +
-                "Отметьте нужные приложения ниже или добавьте имя пакета вручную для принудительной изоляции на ядрах 4-7.");
+                "Игровой режим включается строго для приложений с галочкой ниже (если не включено автоопределение движков в «Режим игры»). " +
+                "Выбранные игры изолируются на ядрах 4-7 с бустом 2.42/2.96 ГГц и DDR 7980.");
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = dp(this, 6);
@@ -1041,6 +1198,8 @@ public final class MainActivity extends Activity {
                 appsLoading = false;
                 if (currentTab == TAB_GAMES) {
                     renderGamesList();
+                } else if (currentTab == TAB_VIDEO) {
+                    renderVideosList();
                 }
             });
         });
@@ -1227,22 +1386,41 @@ public final class MainActivity extends Activity {
     // -------------------------------------------------------------------------
 
     private void buildTuningTab(LinearLayout parent) {
-        parent.addView(titleText(this, "Параметры игрового режима"));
+        parent.addView(titleText(this, "Ядро и режимы"));
 
         TextView sub = bodyText(this,
-                "Управление встроенным движком NabuSuper v2.0. Все параметры применяются напрямую к планировщику и шине памяти ядра.");
+                "Управление 4-режимным движком NabuSuper v3.0: глубокий сон, лёгкий обычный режим с авто-бустом по нагрузке, экономное видео и строгий игровой режим.");
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = dp(this, 6);
         slp.bottomMargin = dp(this, 18);
         parent.addView(sub, slp);
 
-        // Switches panel
-        LinearLayout swPanel = surfacePanel(this);
-        addPanelHeader(swPanel, "Изоляция и память");
-        swEnabled = addSwitchRow(swPanel, "Автоматический игровой режим",
-                "Отслеживает активные игры и применяет профиль производительности",
+        // Adaptive Power & Sleep Panel
+        LinearLayout ecoPanel = surfacePanel(this);
+        addPanelHeader(ecoPanel, "Энергосбережение и авто-режимы");
+        swEnabled = addSwitchRow(ecoPanel, "Адаптивный движок ядра",
+                "Управляет режимами Сон, Обычный, Видео и Игра автоматически",
                 checked -> toggleKernelBool("enabled", KernelBridge.KEY_ENABLED, checked));
+        ecoPanel.addView(hairline(this, true));
+        swAdaptiveBoost = addSwitchRow(ecoPanel, "Умный авто-буст по нагрузке",
+                "В обычном режиме держит лёгкие частоты и усыпляет лишние ядра, поднимая 2.42/2.96 ГГц только при реальной нагрузке CPU/GPU",
+                checked -> toggleKernelBool("adaptive_boost", KernelBridge.KEY_ADAPTIVE_BOOST, checked));
+        ecoPanel.addView(hairline(this, true));
+        swDeepSleep = addSwitchRow(ecoPanel, "Глубокая гибернация при блокировке",
+                "При выключении экрана усыпляет все тяжёлые ядра CPU 4-7, сбрасывает шины DDR/LLCC/L3 в 0 и ограничивает E-ядра до 1.11 ГГц",
+                checked -> toggleKernelBool("deep_sleep", KernelBridge.KEY_DEEP_SLEEP, checked));
+        LinearLayout.LayoutParams ecoLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ecoLp.bottomMargin = dp(this, 16);
+        parent.addView(ecoPanel, ecoLp);
+
+        // Game Mode Switches panel
+        LinearLayout swPanel = surfacePanel(this);
+        addPanelHeader(swPanel, "Игровой режим (только для отмеченных игр)");
+        swAutoEngines = addSwitchRow(swPanel, "Автоопределение движков (Unity/UE/DXVK)",
+                "Выключено: игровой режим включается строго только для приложений с галочкой во вкладке «Игры»",
+                checked -> toggleKernelBool("auto_detect_engines", KernelBridge.KEY_AUTO_ENGINES, checked));
         swPanel.addView(hairline(this, true));
         swIsolation = addSwitchRow(swPanel, "Изоляция ядер 4-7 для игр",
                 "Игровые потоки привязываются к Big и Prime (CPU 4-7), фоновые приложения выносятся на E-ядра (CPU 0-2)",
@@ -1269,7 +1447,7 @@ public final class MainActivity extends Activity {
         ddrSegBtns.clear();
         final int[] ddrValues = {0, 5472, 6881, 7980};
         final String[] ddrLabels = {"Авто", "5472", "6881", "7980"};
-        addSegmentedRow(hwPanel, "Порог шины LPDDR4X вне игр (MB/s)",
+        addSegmentedRow(hwPanel, "Порог шины LPDDR4X вне игр (реком. Авто)",
                 ddrLabels, ddrSegBtns, idx -> {
                     int val = ddrValues[idx];
                     KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_DDR_FLOOR, val).apply();
@@ -1287,16 +1465,18 @@ public final class MainActivity extends Activity {
         // AdrenoBoost segments
         adrenoSegBtns.clear();
         final String[] abLabels = {"Выкл", "Низкий", "Средний", "Макс"};
-        addSegmentedRow(hwPanel, "Уровень AdrenoBoost (Adreno 640)",
+        addSegmentedRow(hwPanel, "AdrenoBoost в играх (вне игр всегда Выкл)",
                 abLabels, adrenoSegBtns, idx -> {
                     KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_ADRENOBOOST, idx).apply();
                     lastSnap.adrenoBoost = idx;
                     updateSegmentSelection(adrenoSegBtns, idx);
                     ioExec.execute(() -> {
-                        boolean ok = KernelBridge.writeSysfs(
-                                "/sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost", String.valueOf(idx));
+                        boolean ok = lastSnap.hasV3Kernel
+                                ? KernelBridge.writeNabuNode("game_adrenoboost", String.valueOf(idx))
+                                : KernelBridge.writeSysfs(
+                                        "/sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost", String.valueOf(idx));
                         mainHandler.post(() -> showBanner(ok
-                                ? "AdrenoBoost установлен: " + abLabels[idx]
+                                ? "AdrenoBoost в играх: " + abLabels[idx]
                                 : "Не удалось изменить AdrenoBoost", ok ? 0 : 2));
                     });
                 });
@@ -1508,8 +1688,8 @@ public final class MainActivity extends Activity {
         heroTop.addView(vidHeroTitle);
 
         vidHeroDesc = bodyText(this,
-                "Декодирование VP9, HEVC и H.264 4K60 выполняется аппаратным блоком Qualcomm Venus VPU. " +
-                "Эко-режим снимает принудительный порог DDR 6881, снижает частоту экрана и ограничивает пики CPU и GPU.");
+                "При открытии отмеченных видеоприложений ядро само усыпляет прожорливые ядра CPU 4-7, " +
+                "сбрасывает шины DDR/LLCC/L3 в 0 и декодирует 4K60 HDR аппаратным блоком Qualcomm Venus VPU.");
         LinearLayout.LayoutParams hdlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hdlp.topMargin = dp(this, 4);
@@ -1524,7 +1704,7 @@ public final class MainActivity extends Activity {
         heroAct.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
 
         TextView ecoLbl = new TextView(this);
-        ecoLbl.setText("Эко-режим видео 4K");
+        ecoLbl.setText("Принудительный Эко-режим 4K");
         ecoLbl.setTextColor(INK_PRIMARY);
         ecoLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         ecoLbl.setTypeface(SANS_MEDIUM);
@@ -1559,7 +1739,7 @@ public final class MainActivity extends Activity {
         addPanelHeader(leftCol, "Энергия и экран");
         vidWatts    = addMetricRow(leftCol, "Потребление батареи", "...");
         vidHzRow    = addMetricRow(leftCol, "Частота экрана", "...");
-        addMetricRow(leftCol, "Поддержка HDR", "HDR10 · HLG · DV");
+        vidCoresRow = addMetricRow(leftCol, "Ядра Big / Prime", "...");
         vidVenusRow = addMetricRow(leftCol, "Venus VPU (HW 4K)", "...");
 
         LinearLayout rightCol = surfacePanel(this);
@@ -1567,7 +1747,7 @@ public final class MainActivity extends Activity {
         vidCpuCapRow = addMetricRow(rightCol, "Лимит Big / Prime", "...");
         vidGpuCapRow = addMetricRow(rightCol, "Лимит Adreno 640", "...");
         vidDdrRow    = addMetricRow(rightCol, "Шина LPDDR4X", "...");
-        addMetricRow(rightCol, "Аппаратные кодеки", "VP9 4K139 · HEVC · AVC");
+        addMetricRow(rightCol, "Кодеки / HDR", "VP9 4K139 · HEVC · HDR10");
 
         if (isWideLayout) {
             LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1615,22 +1795,26 @@ public final class MainActivity extends Activity {
 
         vidProfSegBtns.clear();
         final String[] profLabels = {"Эко 4K", "Баланс 4K", "Макс. эко"};
-        addSegmentedRow(ctlPanel, "Профиль лимитов для Эко-режима", profLabels, vidProfSegBtns, idx -> {
+        addSegmentedRow(ctlPanel, "Профиль усыпления ядер для видео", profLabels, vidProfSegBtns, idx -> {
             KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_VIDEO_PROFILE, idx).apply();
+            lastSnap.videoProfile = idx;
             updateSegmentSelection(vidProfSegBtns, idx);
-            if (lastSnap.videoEcoActive) {
-                int hz = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_HZ_MODE, 0);
-                ioExec.execute(() -> {
-                    boolean ok = KernelBridge.applyVideoEcoMode(MainActivity.this, true, idx, hz);
-                    mainHandler.post(() -> {
-                        showBanner(ok ? "Применён видеопрофиль: " + profLabels[idx]
-                                : "Ошибка применения видеопрофиля", ok ? 0 : 2);
-                        refreshSnapshot(false);
-                    });
+            ioExec.execute(() -> {
+                boolean ok;
+                if (lastSnap.hasV3Kernel) {
+                    ok = KernelBridge.writeNabuNode("video_profile", String.valueOf(idx));
+                } else if (lastSnap.videoEcoActive) {
+                    int hz = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_HZ_MODE, 0);
+                    ok = KernelBridge.applyVideoEcoMode(MainActivity.this, true, idx, hz);
+                } else {
+                    ok = true;
+                }
+                mainHandler.post(() -> {
+                    showBanner(ok ? "Видеопрофиль: " + profLabels[idx]
+                            : "Ошибка применения видеопрофиля", ok ? 0 : 2);
+                    refreshSnapshot(false);
                 });
-            } else {
-                showBanner("Выбран профиль: " + profLabels[idx] + " (включите Эко-режим выше)", 0);
-            }
+            });
         });
         ctlPanel.addView(hairline(this, true));
 
@@ -1685,7 +1869,293 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
         broPanel.addView(broFoot);
-        parent.addView(broPanel);
+        LinearLayout.LayoutParams broLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        broLp.bottomMargin = dp(this, 18);
+        parent.addView(broPanel, broLp);
+
+        // Per-App Video Mode selector (writes to /sys/kernel/nabu_super/video_list)
+        TextView vidAppsHeading = sectionHeading(this, "Приложения для авто-режима видео");
+        LinearLayout.LayoutParams vahlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vahlp.bottomMargin = dp(this, 4);
+        parent.addView(vidAppsHeading, vahlp);
+
+        TextView vidAppsSub = bodyText(this,
+                "Отмеченные браузеры и плееры автоматически переводят ядро в экономный режим видео с усыплением ядер CPU 4-7.");
+        LinearLayout.LayoutParams vaslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vaslp.bottomMargin = dp(this, 12);
+        parent.addView(vidAppsSub, vaslp);
+
+        LinearLayout vControls = new LinearLayout(this);
+        vControls.setOrientation(isWideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        vControls.setGravity(Gravity.CENTER_VERTICAL);
+
+        EditText vSearchInput = buildInput("Поиск видеоприложения или браузера");
+        vSearchInput.setText(videoSearchQuery);
+        vSearchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        vSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                videoSearchQuery = s.toString().trim();
+                renderVideosList();
+            }
+        });
+        vControls.addView(vSearchInput, new LinearLayout.LayoutParams(
+                isWideLayout ? 0 : ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(this, 44), isWideLayout ? 1f : 0f));
+
+        LinearLayout vFilterRow = new LinearLayout(this);
+        vFilterRow.setOrientation(LinearLayout.HORIZONTAL);
+        vFilterRow.setBackground(roundRect(this, BG_SURFACE, BORDER_SUBTLE, RADIUS_CONTROL_DP));
+        vFilterRow.setPadding(dp(this, 3), dp(this, 3), dp(this, 3), dp(this, 3));
+
+        vidFilterAllBtn = buildSegmentChip("Все", !showOnlySelectedVideos);
+        vidFilterSelBtn = buildSegmentChip("Выбраны (" + selectedVideos.size() + ")", showOnlySelectedVideos);
+        vidFilterAllBtn.setOnClickListener(v -> {
+            showOnlySelectedVideos = false;
+            updateVideosFilterVisual();
+            renderVideosList();
+        });
+        vidFilterSelBtn.setOnClickListener(v -> {
+            showOnlySelectedVideos = true;
+            updateVideosFilterVisual();
+            renderVideosList();
+        });
+        vFilterRow.addView(vidFilterAllBtn, new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : 0, dp(this, 36),
+                isWideLayout ? 0f : 1f));
+        vFilterRow.addView(vidFilterSelBtn, new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : 0, dp(this, 36),
+                isWideLayout ? 0f : 1f));
+
+        LinearLayout.LayoutParams vflp = new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(this, 44));
+        if (isWideLayout) vflp.leftMargin = dp(this, 12);
+        else vflp.topMargin = dp(this, 10);
+        vControls.addView(vFilterRow, vflp);
+
+        LinearLayout.LayoutParams vclp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vclp.bottomMargin = dp(this, 12);
+        parent.addView(vControls, vclp);
+
+        LinearLayout vManualPanel = surfacePanel(this);
+        vManualPanel.setPadding(dp(this, 16), dp(this, 14), dp(this, 16), dp(this, 14));
+        TextView vManLbl = new TextView(this);
+        vManLbl.setText("Добавить видеопакет вручную");
+        vManLbl.setTextColor(INK_PRIMARY);
+        vManLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        vManLbl.setTypeface(SANS_MEDIUM);
+        vManualPanel.addView(vManLbl);
+
+        LinearLayout vAddRow = new LinearLayout(this);
+        vAddRow.setOrientation(LinearLayout.HORIZONTAL);
+        vAddRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams varlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        varlp.topMargin = dp(this, 8);
+
+        vidManualInput = buildInput("Например: com.yandex.browser.alpha");
+        vidManualInput.setTypeface(MONO_DATA);
+        vidManualInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        vidManualInput.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        vidManualInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                addManualVideoPackage(vidManualInput.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        vAddRow.addView(vidManualInput, new LinearLayout.LayoutParams(0, dp(this, 44), 1f));
+
+        TextView vAddBtn = primaryButton(this, "Добавить");
+        vAddBtn.setOnClickListener(v -> addManualVideoPackage(vidManualInput.getText().toString()));
+        LinearLayout.LayoutParams vablp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(this, 44));
+        vablp.leftMargin = dp(this, 10);
+        vAddRow.addView(vAddBtn, vablp);
+        vManualPanel.addView(vAddRow, varlp);
+
+        vidManualErr = new TextView(this);
+        vidManualErr.setTextColor(STATE_ERR);
+        vidManualErr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        vidManualErr.setVisibility(View.GONE);
+        LinearLayout.LayoutParams velp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        velp.topMargin = dp(this, 6);
+        vManualPanel.addView(vidManualErr, velp);
+
+        LinearLayout.LayoutParams vmplp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vmplp.bottomMargin = dp(this, 14);
+        parent.addView(vManualPanel, vmplp);
+
+        videosListContainer = surfacePanel(this);
+        parent.addView(videosListContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        renderVideosList();
+    }
+
+    private void updateVideosFilterVisual() {
+        if (vidFilterAllBtn == null || vidFilterSelBtn == null) return;
+        styleSegmentChip(vidFilterAllBtn, !showOnlySelectedVideos);
+        vidFilterSelBtn.setText("Выбраны (" + selectedVideos.size() + ")");
+        styleSegmentChip(vidFilterSelBtn, showOnlySelectedVideos);
+    }
+
+    private void addManualVideoPackage(String raw) {
+        String pkg = raw == null ? "" : raw.trim();
+        if (!KernelBridge.isValidPackageName(pkg)) {
+            if (vidManualErr != null) {
+                vidManualErr.setText("Введите корректный идентификатор пакета с точкой");
+                vidManualErr.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (vidManualErr != null) vidManualErr.setVisibility(View.GONE);
+        selectedVideos.add(pkg);
+        if (vidManualInput != null) vidManualInput.setText("");
+        persistVideoList("Добавлено в авто-режим видео: " + pkg);
+        updateVideosFilterVisual();
+        renderVideosList();
+    }
+
+    private void persistVideoList(final String okMsg) {
+        final String joined = KernelBridge.joinGameList(selectedVideos);
+        KernelBridge.prefs(this).edit().putString(KernelBridge.KEY_VIDEO_LIST, joined).apply();
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.writeNabuNode("video_list", joined);
+            mainHandler.post(() -> {
+                if (ok) showBanner(okMsg, 0);
+                else showBanner("Сохранено локально (узел video_list доступен в ядре v3.0)", 1);
+            });
+        });
+    }
+
+    private void renderVideosList() {
+        if (videosListContainer == null) return;
+        videosListContainer.removeAllViews();
+
+        if (!appsLoaded) {
+            for (int i = 0; i < 4; i++) {
+                if (i > 0) videosListContainer.addView(hairline(this, true));
+                videosListContainer.addView(buildSkeletonRow());
+            }
+            return;
+        }
+
+        List<AppEntry> merged = new ArrayList<>(installedApps);
+        Set<String> present = new LinkedHashSet<>();
+        for (AppEntry e : installedApps) present.add(e.pkg);
+        for (String pkg : selectedVideos) {
+            if (!present.contains(pkg)) {
+                merged.add(new AppEntry(pkg, pkg, null, false));
+            }
+        }
+
+        String q = videoSearchQuery.toLowerCase(Locale.ROOT);
+        List<AppEntry> selFirst = new ArrayList<>();
+        List<AppEntry> rest = new ArrayList<>();
+        for (AppEntry e : merged) {
+            boolean isSel = selectedVideos.contains(e.pkg);
+            if (showOnlySelectedVideos && !isSel) continue;
+            if (!q.isEmpty()
+                    && !e.label.toLowerCase(Locale.ROOT).contains(q)
+                    && !e.pkg.toLowerCase(Locale.ROOT).contains(q)) {
+                continue;
+            }
+            if (isSel) selFirst.add(e);
+            else rest.add(e);
+        }
+
+        List<AppEntry> visible = new ArrayList<>(selFirst.size() + rest.size());
+        visible.addAll(selFirst);
+        visible.addAll(rest);
+
+        if (visible.isEmpty()) {
+            LinearLayout empty = new LinearLayout(this);
+            empty.setOrientation(LinearLayout.VERTICAL);
+            empty.setGravity(Gravity.CENTER_HORIZONTAL);
+            empty.setPadding(dp(this, 24), dp(this, 24), dp(this, 24), dp(this, 24));
+            TextView msg = bodyText(this, showOnlySelectedVideos
+                    ? "Нет выбранных видеоприложений. Переключите фильтр на «Все»."
+                    : "По запросу «" + videoSearchQuery + "» приложения не найдены.");
+            msg.setGravity(Gravity.CENTER);
+            empty.addView(msg);
+            videosListContainer.addView(empty);
+            return;
+        }
+
+        for (int i = 0; i < visible.size(); i++) {
+            if (i > 0) videosListContainer.addView(hairline(this, true));
+            videosListContainer.addView(buildVideoAppRow(visible.get(i)));
+        }
+    }
+
+    private View buildVideoAppRow(final AppEntry entry) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(this, 64));
+        row.setPadding(dp(this, 16), dp(this, 10), dp(this, 16), dp(this, 10));
+        row.setBackground(rippleSurface(this, Color.TRANSPARENT, 0, ACCENT_RIPPLE, 0));
+        row.setClickable(true);
+
+        if (entry.icon != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(entry.icon);
+            row.addView(iv, new LinearLayout.LayoutParams(dp(this, 36), dp(this, 36)));
+        } else {
+            TextView badge = monoDataText(this, "VID", 11, INK_SECONDARY);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 8));
+            row.addView(badge, new LinearLayout.LayoutParams(dp(this, 36), dp(this, 36)));
+        }
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.leftMargin = dp(this, 14);
+        clp.rightMargin = dp(this, 12);
+
+        TextView name = new TextView(this);
+        name.setText(entry.installed ? entry.label : entry.pkg + " (вручную)");
+        name.setTextColor(INK_PRIMARY);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        name.setTypeface(SANS_MEDIUM);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(name);
+
+        TextView pkgTv = monoDataText(this, entry.pkg, 11.5f, INK_MUTED);
+        pkgTv.setSingleLine(true);
+        pkgTv.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(pkgTv);
+
+        row.addView(col, clp);
+
+        final TactileSwitch sw = new TactileSwitch(this);
+        sw.setChecked(selectedVideos.contains(entry.pkg), false);
+        TactileSwitch.OnToggleListener handler = checked -> {
+            if (checked) selectedVideos.add(entry.pkg);
+            else selectedVideos.remove(entry.pkg);
+            persistVideoList(checked ? "Авто-видео включено для: " + entry.label
+                    : "Удалено из видеосписка: " + entry.label);
+            updateVideosFilterVisual();
+            if (showOnlySelectedVideos && !checked) renderVideosList();
+        };
+        sw.setOnToggleListener(handler);
+        row.setOnClickListener(v -> {
+            boolean next = !sw.isChecked();
+            sw.setChecked(next, true);
+            handler.onToggle(next);
+        });
+        row.addView(sw);
+        return row;
     }
 
     private void toggleVideoEco(final boolean enable) {
@@ -1746,12 +2216,93 @@ public final class MainActivity extends Activity {
         parent.addView(titleText(this, "Дисплей и питание"));
 
         TextView sub = bodyText(this,
-                "Аппаратная калибровка цвета HWC/PCC в реальном времени, обход зарядки во время игр и автоприменение настроек.");
+                "Живой анализ зарядки и разрядки в ваттах с рекомендациями, калибровка BMS, обход зарядки и аппаратный цвет HWC/PCC.");
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         slp.topMargin = dp(this, 6);
         slp.bottomMargin = dp(this, 18);
         parent.addView(sub, slp);
+
+        // Live Charger & Discharge Analytics + Optimizer Panel
+        LinearLayout pwrAnalyticsPanel = surfacePanel(this);
+        pwrStateBadge = addPanelHeaderWithBadge(pwrAnalyticsPanel, "Зарядка и разрядка (анализ)", "...");
+
+        // Dual Hero Wattage Strip (Adapter Input W vs Battery Net W)
+        LinearLayout heroWatts = new LinearLayout(this);
+        heroWatts.setOrientation(isWideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+        LinearLayout inBox = new LinearLayout(this);
+        inBox.setOrientation(LinearLayout.VERTICAL);
+        inBox.setPadding(dp(this, 18), dp(this, 14), dp(this, 18), dp(this, 14));
+        TextView inLbl = new TextView(this);
+        inLbl.setText("Адаптер (вход USB-C)");
+        inLbl.setTextColor(INK_SECONDARY);
+        inLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        inLbl.setTypeface(SANS_MEDIUM);
+        inBox.addView(inLbl);
+        pwrInHeroVal = monoDataText(this, "0.0 Вт", 22, INK_PRIMARY);
+        pwrInHeroVal.setTypeface(MONO_DATA, android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams ivlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ivlp.topMargin = dp(this, 4);
+        inBox.addView(pwrInHeroVal, ivlp);
+        pwrInHeroSub = monoDataText(this, "Не подключён", 11.5f, INK_MUTED);
+        LinearLayout.LayoutParams islp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        islp.topMargin = dp(this, 2);
+        inBox.addView(pwrInHeroSub, islp);
+
+        LinearLayout batBox = new LinearLayout(this);
+        batBox.setOrientation(LinearLayout.VERTICAL);
+        batBox.setPadding(dp(this, 18), dp(this, 14), dp(this, 18), dp(this, 14));
+        TextView batLbl = new TextView(this);
+        batLbl.setText("Батарея (нетто)");
+        batLbl.setTextColor(INK_SECONDARY);
+        batLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        batLbl.setTypeface(SANS_MEDIUM);
+        batBox.addView(batLbl);
+        pwrBatHeroVal = monoDataText(this, "0.00 Вт", 22, INK_PRIMARY);
+        pwrBatHeroVal.setTypeface(MONO_DATA, android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams bvlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bvlp.topMargin = dp(this, 4);
+        batBox.addView(pwrBatHeroVal, bvlp);
+        pwrBatHeroSub = monoDataText(this, "...", 11.5f, INK_MUTED);
+        LinearLayout.LayoutParams bslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bslp.topMargin = dp(this, 2);
+        batBox.addView(pwrBatHeroSub, bslp);
+
+        if (isWideLayout) {
+            heroWatts.addView(inBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            heroWatts.addView(hairline(this, false));
+            heroWatts.addView(batBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        } else {
+            heroWatts.addView(inBox, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            heroWatts.addView(hairline(this, true));
+            heroWatts.addView(batBox, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        pwrAnalyticsPanel.addView(heroWatts);
+        pwrAnalyticsPanel.addView(hairline(this, true));
+
+        pwrProtoRow   = addMetricRow(pwrAnalyticsPanel, "Протокол и лимит адаптера", "...");
+        pwrSysLoadRow = addMetricRow(pwrAnalyticsPanel, "Нагрузка системы / статистика", "...");
+        pwrRateEtaRow = addMetricRow(pwrAnalyticsPanel, "Скорость и прогноз", "...");
+        pwrThermRow   = addMetricRow(pwrAnalyticsPanel, "Термоконтроль питания", "...");
+
+        pwrAnalyticsPanel.addView(hairline(this, true));
+
+        pwrAdviceBox = new LinearLayout(this);
+        pwrAdviceBox.setOrientation(LinearLayout.VERTICAL);
+        pwrAdviceBox.setPadding(dp(this, 16), dp(this, 12), dp(this, 16), dp(this, 14));
+        pwrAnalyticsPanel.addView(pwrAdviceBox);
+
+        LinearLayout.LayoutParams palp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        palp.bottomMargin = dp(this, 16);
+        parent.addView(pwrAnalyticsPanel, palp);
 
         // KCAL Panel
         LinearLayout kcalPanel = surfacePanel(this);
@@ -1865,7 +2416,159 @@ public final class MainActivity extends Activity {
         pFoot.addView(applyAllBtn);
         pwrPanel.addView(pFoot);
 
-        parent.addView(pwrPanel);
+        LinearLayout.LayoutParams pwrLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pwrLp.bottomMargin = dp(this, 16);
+        parent.addView(pwrPanel, pwrLp);
+
+        // Battery Calibration Mode Panel (Qualcomm qpnp-fg-gen4 BMS + Android batterystats)
+        LinearLayout calPanel = surfacePanel(this);
+        calStateBadge = addPanelHeaderWithBadge(calPanel, "Режим калибровки батареи (BMS)", "Выключен");
+        View[] calBar = addHealthBar(calPanel);
+        calBarFill = calBar[0];
+        calBarRest = calBar[1];
+
+        calGuideText = bodyText(this,
+                "Калибрует контроллер Qualcomm FG (qpnp-fg-gen4) и статистику Android: 1) разряд до <=10%, " +
+                "2) непрерывный заряд до 100% + добор тока (<150 мА) при 15-42 °C, 3) сброс batterystats.");
+        calGuideText.setPadding(dp(this, 18), dp(this, 6), dp(this, 18), dp(this, 12));
+        calPanel.addView(calGuideText);
+
+        calLiveRow     = addMetricRow(calPanel, "Заряд / OCV / ток", "...");
+        calCapDeltaRow = addMetricRow(calPanel, "Ёмкость BMS (до / сейчас)", "...");
+        calPhaseRow    = addMetricRow(calPanel, "Температура и фаза", "...");
+
+        calPanel.addView(hairline(this, true));
+
+        LinearLayout calFoot = new LinearLayout(this);
+        calFoot.setOrientation(isWideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        calFoot.setGravity(Gravity.END);
+        calFoot.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
+
+        calResetStatsBtn = secondaryButton(this, "Сбросить batterystats");
+        calResetStatsBtn.setOnClickListener(v -> runResetBatteryStats());
+        LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isWideLayout) crlp.rightMargin = dp(this, 10);
+        else crlp.bottomMargin = dp(this, 10);
+        calFoot.addView(calResetStatsBtn, crlp);
+
+        calSkipBtn = secondaryButton(this, "К шагу 2 (заряд)");
+        calSkipBtn.setVisibility(View.GONE);
+        calSkipBtn.setOnClickListener(v -> {
+            KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_CAL_STAGE, 2).apply();
+            showBanner("Шаг 2: подключите зарядку и заряжайте непрерывно до 100%", 0);
+            applySnapshotToVisibleTab();
+        });
+        LinearLayout.LayoutParams cslp = new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isWideLayout) cslp.rightMargin = dp(this, 10);
+        else cslp.bottomMargin = dp(this, 10);
+        calFoot.addView(calSkipBtn, cslp);
+
+        calPrimaryBtn = primaryButton(this, "Запустить калибровку");
+        calPrimaryBtn.setOnClickListener(v -> toggleBatteryCalibration());
+        calFoot.addView(calPrimaryBtn, new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        calPanel.addView(calFoot);
+        parent.addView(calPanel);
+    }
+
+    private void updateCalibrationWakeLock(boolean keepOn) {
+        try {
+            if (keepOn) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } catch (Throwable ignored) {}
+    }
+
+    private void toggleBatteryCalibration() {
+        android.content.SharedPreferences p = KernelBridge.prefs(this);
+        boolean active = p.getBoolean(KernelBridge.KEY_CAL_ACTIVE, false);
+        if (active) {
+            p.edit()
+                    .putBoolean(KernelBridge.KEY_CAL_ACTIVE, false)
+                    .putInt(KernelBridge.KEY_CAL_STAGE, 0)
+                    .apply();
+            updateCalibrationWakeLock(false);
+            showBanner("Режим калибровки батареи остановлен", 0);
+            applySnapshotToVisibleTab();
+            return;
+        }
+        int initStage = (lastSnap.batLevel > 0 && lastSnap.batLevel <= 10) ? 2 : 1;
+        int baseFullMah = lastSnap.batChargeFullUah > 0 ? (lastSnap.batChargeFullUah / 1000) : 0;
+        p.edit()
+                .putBoolean(KernelBridge.KEY_CAL_ACTIVE, true)
+                .putInt(KernelBridge.KEY_CAL_STAGE, initStage)
+                .putInt(KernelBridge.KEY_CAL_BASE_FULL, baseFullMah)
+                .putInt(KernelBridge.KEY_CAL_BASE_SOH, lastSnap.batSohPct)
+                .putLong(KernelBridge.KEY_CAL_START_MS, System.currentTimeMillis())
+                .putInt(KernelBridge.KEY_INPUT_SUSPEND, 0)
+                .apply();
+        updateCalibrationWakeLock(currentTab == TAB_DISPLAY);
+        ioExec.execute(() -> {
+            KernelBridge.writeSysfs("/sys/class/power_supply/battery/input_suspend", "0");
+            mainHandler.post(() -> {
+                showBanner(initStage == 1
+                        ? "Калибровка запущена: шаг 1 (разряд до <=10%, обход зарядки отключён)"
+                        : "Калибровка запущена: шаг 2 (подключите зарядку и заряжайте до 100%)", 0);
+                mainHandler.removeCallbacks(pollRunnable);
+                if (activityVisible) mainHandler.post(pollRunnable);
+            });
+        });
+    }
+
+    private void runResetBatteryStats() {
+        if (calResetStatsBtn != null) {
+            calResetStatsBtn.setEnabled(false);
+            calResetStatsBtn.setAlpha(0.55f);
+        }
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.resetBatteryStats(false);
+            mainHandler.post(() -> {
+                if (calResetStatsBtn != null) {
+                    calResetStatsBtn.setEnabled(lastSnap.hasRoot);
+                    calResetStatsBtn.setAlpha(lastSnap.hasRoot ? 1f : 0.42f);
+                }
+                showBanner(ok ? "Статистика батареи Android (batterystats) сброшена"
+                        : "Не удалось сбросить batterystats", ok ? 0 : 2);
+            });
+        });
+    }
+
+    private void evaluateBatteryCalibration(KernelBridge.Snapshot s) {
+        if (!s.hasRoot) return;
+        android.content.SharedPreferences p = KernelBridge.prefs(this);
+        if (!p.getBoolean(KernelBridge.KEY_CAL_ACTIVE, false)) return;
+        int stage = p.getInt(KernelBridge.KEY_CAL_STAGE, 1);
+        boolean pluggedOrCharging = "Charging".equals(s.batStatus) || "Full".equals(s.batStatus);
+        if (stage == 1 && s.batLevel > 0 && s.batLevel <= 10) {
+            p.edit().putInt(KernelBridge.KEY_CAL_STAGE, 2).apply();
+            showBanner("Шаг 1 выполнен (<=10%)! Подключите зарядку для непрерывного заряда до 100%", 0);
+        } else if (stage == 2 && s.batLevel >= 99 && pluggedOrCharging) {
+            p.edit().putInt(KernelBridge.KEY_CAL_STAGE, 3).apply();
+            showBanner("Шаг 2 выполнен (100%)! Не отключайте кабель: идёт добор тока BMS (<150 мА)", 0);
+        } else if (stage == 3 && s.batLevel >= 99 && pluggedOrCharging) {
+            boolean done = "Full".equals(s.batStatus)
+                    || (s.batCurrentUa <= 0 && Math.abs(s.batCurrentUa) <= 150000);
+            if (done) {
+                p.edit()
+                        .putBoolean(KernelBridge.KEY_CAL_ACTIVE, false)
+                        .putInt(KernelBridge.KEY_CAL_STAGE, 4)
+                        .apply();
+                updateCalibrationWakeLock(false);
+                ioExec.execute(() -> {
+                    KernelBridge.resetBatteryStats(false);
+                    mainHandler.post(() -> {
+                        showBanner("Калибровка батареи завершена! Статистика Android сброшена.", 0);
+                        applySnapshotToVisibleTab();
+                    });
+                });
+            }
+        }
     }
 
     private SeekBar addKcalSlider(LinearLayout wrap, String label, final int minVal, int maxVal,
@@ -2039,6 +2742,7 @@ public final class MainActivity extends Activity {
         ioExec.execute(() -> {
             final KernelBridge.Snapshot s = KernelBridge.readSnapshot(MainActivity.this);
             mainHandler.post(() -> {
+                initialSnapshotLoaded = true;
                 lastSnap = s;
                 if (s.hasRoot && s.hasV2Kernel) {
                     if (syncGameListFromKernel) {
@@ -2050,6 +2754,16 @@ public final class MainActivity extends Activity {
                                 renderGamesList();
                             }
                         }
+                        if (s.hasV3Kernel) {
+                            Set<String> vidsKernel = KernelBridge.parseGameList(s.videoListRaw);
+                            if (!vidsKernel.isEmpty() && !vidsKernel.equals(selectedVideos)) {
+                                selectedVideos.clear();
+                                selectedVideos.addAll(vidsKernel);
+                                if (currentTab == TAB_VIDEO) {
+                                    renderVideosList();
+                                }
+                            }
+                        }
                         KernelBridge.saveConfigIfUninitialized(MainActivity.this, s);
                     }
                     if (bannerBox != null && bannerBox.getVisibility() == View.VISIBLE
@@ -2059,6 +2773,7 @@ public final class MainActivity extends Activity {
                 } else if (!TextUtils.isEmpty(s.errorMessage)) {
                     showBanner(s.errorMessage, s.hasRoot ? 1 : 2);
                 }
+                evaluateBatteryCalibration(s);
                 applySnapshotToVisibleTab();
             });
         });
@@ -2067,18 +2782,33 @@ public final class MainActivity extends Activity {
     private void applySnapshotToVisibleTab() {
         KernelBridge.Snapshot s = lastSnap;
         boolean gaming = "GAME".equalsIgnoreCase(s.state);
+        boolean videoMode = "VIDEO".equalsIgnoreCase(s.state);
+        boolean boosted = "NORMAL_BOOST".equalsIgnoreCase(s.state);
+        String verTag = s.hasV3Kernel ? "v3.0" : "v2.0";
 
         // Update chrome status
         if (railStatusSub != null) {
-            if (!s.hasRoot) {
+            if (!initialSnapshotLoaded) {
+                railStatusSub.setText("v3.0 · загрузка");
+                railStatusSub.setTextColor(INK_MUTED);
+            } else if (!s.hasRoot) {
                 railStatusSub.setText("нет root");
                 railStatusSub.setTextColor(STATE_ERR);
             } else if (!s.hasV2Kernel) {
                 railStatusSub.setText("ядро < v2.0");
                 railStatusSub.setTextColor(STATE_WARN);
+            } else if (gaming) {
+                railStatusSub.setText(verTag + " · игра");
+                railStatusSub.setTextColor(ACCENT);
+            } else if (videoMode) {
+                railStatusSub.setText(verTag + " · видео");
+                railStatusSub.setTextColor(STATE_OK);
+            } else if (boosted) {
+                railStatusSub.setText(verTag + " · авто-буст");
+                railStatusSub.setTextColor(ACCENT);
             } else {
-                railStatusSub.setText(gaming ? "v2.0 · игра" : (s.enabled ? "v2.0 · активно" : "v2.0 · выкл"));
-                railStatusSub.setTextColor(gaming ? ACCENT : (s.enabled ? STATE_OK : INK_MUTED));
+                railStatusSub.setText(s.enabled ? (verTag + " · эко") : (verTag + " · выкл"));
+                railStatusSub.setTextColor(s.enabled ? STATE_OK : INK_MUTED);
             }
         }
         if (railFooterInfo != null) {
@@ -2093,24 +2823,43 @@ public final class MainActivity extends Activity {
             }
         }
         if (topBarBadge != null) {
-            topBarBadge.setText(!s.hasRoot ? "нет root" : (gaming ? "ИГРА" : (s.enabled ? "АВТО" : "ВЫКЛ")));
-            topBarBadge.setTextColor(!s.hasRoot ? STATE_ERR : (gaming ? ACCENT : (s.enabled ? STATE_OK : INK_MUTED)));
+            if (!initialSnapshotLoaded) {
+                topBarBadge.setText("v3.0");
+                topBarBadge.setTextColor(INK_MUTED);
+            } else {
+                topBarBadge.setText(!s.hasRoot ? "нет root"
+                        : (gaming ? "ИГРА" : (videoMode ? "ВИДЕО" : (boosted ? "БУСТ" : (s.enabled ? "ЭКО" : "ВЫКЛ")))));
+                topBarBadge.setTextColor(!s.hasRoot ? STATE_ERR
+                        : ((gaming || boosted) ? ACCENT : (s.enabled ? STATE_OK : INK_MUTED)));
+            }
         }
 
         suppressControlCallbacks = true;
         try {
             if (currentTab == TAB_OVERVIEW && ovStatePill != null) {
                 boolean ready = s.hasRoot && s.hasV2Kernel;
-                if (!ready) {
+                if (!initialSnapshotLoaded) {
+                    ovStatePill.setText("Загрузка...");
+                    ovStatePill.setTextColor(INK_MUTED);
+                    ovStatePill.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
+                } else if (!ready) {
                     ovStatePill.setText(s.hasRoot ? "Ядро < v2.0" : "Ожидание root");
                     ovStatePill.setTextColor(INK_MUTED);
                     ovStatePill.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
                 } else if (gaming) {
-                    ovStatePill.setText("Игровой режим активен");
+                    ovStatePill.setText("Игровой режим");
+                    ovStatePill.setTextColor(ACCENT);
+                    ovStatePill.setBackground(roundRect(this, ACCENT_SUBTLE, ACCENT_BORDER, 99));
+                } else if (videoMode) {
+                    ovStatePill.setText("Видео Эко 4K");
+                    ovStatePill.setTextColor(STATE_OK);
+                    ovStatePill.setBackground(roundRect(this, STATE_OK_BG, STATE_OK_BORDER, 99));
+                } else if (boosted) {
+                    ovStatePill.setText("Авто-буст нагрузки");
                     ovStatePill.setTextColor(ACCENT);
                     ovStatePill.setBackground(roundRect(this, ACCENT_SUBTLE, ACCENT_BORDER, 99));
                 } else if (s.enabled) {
-                    ovStatePill.setText("Ожидание игры");
+                    ovStatePill.setText(s.hasV3Kernel ? "Эко-режим (обычный)" : "Ожидание игры");
                     ovStatePill.setTextColor(STATE_OK);
                     ovStatePill.setBackground(roundRect(this, STATE_OK_BG, STATE_OK_BORDER, 99));
                 } else {
@@ -2124,10 +2873,21 @@ public final class MainActivity extends Activity {
                     ovActiveDetail.setText(String.format(Locale.US,
                             "PID %d · TOP_TID %d -> CPU 7 · GFX_TID %d -> CPU 6 · Boost %s",
                             s.activePid, s.topTid, s.gfxTid, s.boostActive ? "ВКЛ" : "лимит нагрева"));
+                } else if (videoMode) {
+                    ovActivePkg.setText("Видео Эко: " + ("none".equals(s.activePkg) ? "ручной" : s.activePkg));
+                    ovActiveDetail.setText(String.format(Locale.US,
+                            "Big %d/3 · Prime %d/1 · CPU %d%% · GPU %d%% · шины DDR/LLCC/L3 = Авто",
+                            s.activeBigCores, s.activePrimeCores, s.cpuLoadPct, s.gpuLoadPct));
+                } else if (s.hasV3Kernel && s.enabled) {
+                    ovActivePkg.setText(boosted ? "Обнаружена высокая нагрузка" : "Экономичный обычный режим");
+                    ovActiveDetail.setText(String.format(Locale.US,
+                            "Активны Big %d/3 · Prime %d/1 · CPU %d%% · GPU %d%% · Игры: %d · Видео: %d",
+                            s.activeBigCores, s.activePrimeCores, s.cpuLoadPct, s.gpuLoadPct,
+                            selectedGames.size(), selectedVideos.size()));
                 } else {
                     ovActivePkg.setText(s.enabled ? "Игровой режим в ожидании" : "Авто-режим остановлен");
                     ovActiveDetail.setText(
-                            "Игры на Unity, UE, Godot, DXVK и из ручного списка переводятся на ядра 4-7 автоматически.");
+                            "Игры из списка во вкладке «Игры» переводятся на ядра 4-7 автоматически.");
                 }
                 ovAutoSwitch.setChecked(s.enabled, false);
                 ovAutoSwitch.setEnabled(ready);
@@ -2139,7 +2899,13 @@ public final class MainActivity extends Activity {
                     ovCpu4.setText(s.cpu4MHz + " / " + s.cpu4MaxMHz + " MHz");
                     ovCpu7.setText(s.cpu7MHz + " / " + s.cpu7MaxMHz + " MHz");
                     ovGpu.setText(s.gpuCurMHz + " / " + (s.gpuMaxMHz > 0 ? s.gpuMaxMHz : 692) + " MHz");
-                    ovAdreno.setText("Уровень " + s.adrenoBoost);
+                    if (s.hasV3Kernel) {
+                        ovAdreno.setText(s.liveAdrenoBoost > 0
+                                ? ("Уровень " + s.liveAdrenoBoost)
+                                : ("Выкл (в играх: " + s.adrenoBoost + ")"));
+                    } else {
+                        ovAdreno.setText("Уровень " + s.adrenoBoost);
+                    }
                     ovBus.setText(s.ddrCur + " / " + s.gpubwCur + " MB/s");
 
                     ovRam.setText((s.memAvailKb / 1024) + " / " + (s.memTotalKb / 1024) + " MB");
@@ -2158,6 +2924,111 @@ public final class MainActivity extends Activity {
                     ovBattery.setText(TextUtils.isEmpty(stLabel)
                             ? String.format(Locale.US, "%d%% · %.1f °C", s.batLevel, s.batTempDeciC / 10.0)
                             : String.format(Locale.US, "%d%% · %.1f °C · %s", s.batLevel, s.batTempDeciC / 10.0, stLabel));
+
+                    // Battery Health Card
+                    int designMah = s.batChargeDesignUah > 0 ? (s.batChargeDesignUah / 1000) : 8720;
+                    int fullMah = s.batChargeFullUah > 0 ? (s.batChargeFullUah / 1000) : 0;
+                    int realPct = fullMah > 0 ? clamp((int) Math.round(fullMah * 100.0 / designMah), 0, 100)
+                            : (s.batSohPct > 0 ? clamp(s.batSohPct, 0, 100) : -1);
+                    if (realPct >= 0) {
+                        int bTier = realPct >= 80 ? 0 : (realPct >= 65 ? 1 : 2);
+                        String bTag = realPct >= 80 ? "Отлично" : (realPct >= 65 ? "Норма" : "Износ");
+                        styleHealthBadge(ovBatHealthBadge, realPct + "% · " + bTag, bTier);
+                        updateHealthBar(ovBatBarFill, ovBatBarRest, realPct,
+                                bTier == 0 ? STATE_OK : (bTier == 1 ? STATE_WARN : STATE_ERR));
+                    } else {
+                        styleHealthBadge(ovBatHealthBadge, translateBatHealth(s.batHealth), -1);
+                        updateHealthBar(ovBatBarFill, ovBatBarRest, 0, INK_MUTED);
+                    }
+                    if (fullMah > 0) {
+                        ovBatCapRow.setText(s.batSohPct > 0
+                                ? String.format(Locale.US, "%d / %d мА·ч (BMS %d%%)", fullMah, designMah, s.batSohPct)
+                                : String.format(Locale.US, "%d / %d мА·ч", fullMah, designMah));
+                    } else {
+                        ovBatCapRow.setText(s.batSohPct > 0 ? ("BMS SOH " + s.batSohPct + "%") : "нет данных");
+                    }
+                    String hLabel = translateBatHealth(s.batHealth);
+                    ovBatCyclesRow.setText(s.batCycleCount >= 0
+                            ? String.format(Locale.US, "%d циклов · %s", s.batCycleCount, hLabel)
+                            : hLabel);
+                    double bVolt = s.batVoltageUv / 1e6;
+                    double bWatts = Math.abs((double) s.batCurrentUa * (double) s.batVoltageUv) / 1e12;
+                    int bMa = Math.abs(s.batCurrentUa) / 1000;
+                    String curSign = s.batCurrentUa < 0 ? "+" : "-";
+                    ovBatVoltRow.setText(String.format(Locale.US, "%.2f В · %s%d мА (%s%.2f Вт)",
+                            bVolt, curSign, bMa, curSign, bWatts));
+                    PowerMetrics pmOv = computePowerMetrics(s);
+                    if (pmOv.usbConnected) {
+                        ovBatChargerRow.setText(String.format(Locale.US, "%.1f Вт · %.1f В / %.2f А · %s",
+                                pmOv.chargerInW, pmOv.effVbusV, pmOv.effInA, pmOv.protoShort));
+                        ovBatChargerRow.setTextColor(pmOv.chargerInW >= 15.0 ? STATE_OK : INK_PRIMARY);
+                    } else {
+                        ovBatChargerRow.setText("От батареи (не подключена)");
+                        ovBatChargerRow.setTextColor(INK_MUTED);
+                    }
+                    if (s.batResistanceUohm > 0) {
+                        ovBatResRow.setText(String.format(Locale.US, "%.1f мОм · %s",
+                                s.batResistanceUohm / 1000.0,
+                                TextUtils.isEmpty(s.batTech) ? "Li-poly" : s.batTech));
+                    } else {
+                        ovBatResRow.setText(TextUtils.isEmpty(s.batTech) ? "Li-poly" : s.batTech);
+                    }
+
+                    // Memory & UFS Storage Health Card
+                    String ufsLabel = (s.ufsVendor + " " + s.ufsModel).trim();
+                    if (!TextUtils.isEmpty(s.ufsRev)) ufsLabel = ufsLabel + " (r" + s.ufsRev + ")";
+                    ovUfsModelRow.setText(TextUtils.isEmpty(ufsLabel) ? "UFS накопитель" : ufsLabel);
+
+                    int worstLife = Math.max(s.ufsLifeA, s.ufsLifeB);
+                    if (worstLife >= 1 && worstLife <= 11) {
+                        int remPct = clamp(105 - worstLife * 10, 5, 100);
+                        int uTier = (worstLife <= 5 && s.ufsEol <= 1) ? 0
+                                : ((worstLife <= 8 && s.ufsEol <= 2) ? 1 : 2);
+                        String uTag = uTier == 0 ? "Отлично" : (uTier == 1 ? "Средний износ" : "Высокий износ");
+                        styleHealthBadge(ovMemHealthBadge, remPct + "% · " + uTag, uTier);
+                        updateHealthBar(ovMemBarFill, ovMemBarRest, remPct,
+                                uTier == 0 ? STATE_OK : (uTier == 1 ? STATE_WARN : STATE_ERR));
+                        ovUfsWearRow.setText(String.format(Locale.US, "Износ %s / %s",
+                                formatUfsLife(s.ufsLifeA), formatUfsLife(s.ufsLifeB)));
+                    } else {
+                        int freePct = s.storageTotalKb > 0
+                                ? clamp((int) Math.round(s.storageAvailKb * 100.0 / s.storageTotalKb), 0, 100)
+                                : 100;
+                        int uTier = freePct >= 15 ? 0 : (freePct >= 8 ? 1 : 2);
+                        styleHealthBadge(ovMemHealthBadge, "Своб. " + freePct + "%", uTier);
+                        updateHealthBar(ovMemBarFill, ovMemBarRest, freePct,
+                                uTier == 0 ? STATE_OK : (uTier == 1 ? STATE_WARN : STATE_ERR));
+                        ovUfsWearRow.setText("Обновите ядро на v3.0 (UFS SMART)");
+                    }
+
+                    String eolStr = formatUfsEol(s.ufsEol);
+                    if (s.ufsIoErr >= 0) {
+                        eolStr = eolStr + " · I/O ош.: " + s.ufsIoErr;
+                    }
+                    ovUfsEolRow.setText(eolStr);
+
+                    if (s.storageTotalKb > 0) {
+                        double availGb = s.storageAvailKb / (1024.0 * 1024.0);
+                        double totalGb = s.storageTotalKb / (1024.0 * 1024.0);
+                        if (s.f2fsLifetimeWriteKb >= 0) {
+                            double wrGb = s.f2fsLifetimeWriteKb / (1024.0 * 1024.0);
+                            ovStorageDataRow.setText(String.format(Locale.US, "%.1f / %.1f ГБ · запись %.1f ГБ",
+                                    availGb, totalGb, wrGb));
+                        } else {
+                            ovStorageDataRow.setText(String.format(Locale.US, "Свободно %.1f / %.1f ГБ",
+                                    availGb, totalGb));
+                        }
+                    } else {
+                        ovStorageDataRow.setText("нет данных");
+                    }
+
+                    int ramFreePct = s.memTotalKb > 0
+                            ? clamp((int) Math.round(s.memAvailKb * 100.0 / s.memTotalKb), 0, 100)
+                            : 0;
+                    long swapUsedMb = Math.max(0L, (s.swapTotalKb - s.swapFreeKb) / 1024L);
+                    long swapTotalMb = s.swapTotalKb / 1024L;
+                    ovRamHealthRow.setText(String.format(Locale.US, "ОЗУ своб. %d%% · Swap %d / %d МБ",
+                            ramFreePct, swapUsedMb, swapTotalMb));
                 } else {
                     ovCpu0.setText(s.cpu0MHz > 0 ? (s.cpu0MHz + " / 1785 MHz") : "нужен root");
                     ovCpu4.setText(s.cpu4MHz > 0 ? (s.cpu4MHz + " / 2419 MHz") : "нужен root");
@@ -2172,13 +3043,31 @@ public final class MainActivity extends Activity {
                             ? String.format(Locale.US, "%.1f °C / %d °C", s.boardTempMc / 1000.0, s.maxBoardTempC)
                             : "нужен root");
                     ovBattery.setText("нужен root");
+                    styleHealthBadge(ovBatHealthBadge, "нужен root", -1);
+                    updateHealthBar(ovBatBarFill, ovBatBarRest, 0, INK_MUTED);
+                    ovBatCapRow.setText("нужен root");
+                    ovBatCyclesRow.setText("нужен root");
+                    ovBatChargerRow.setText("нужен root");
+                    ovBatVoltRow.setText("нужен root");
+                    ovBatResRow.setText("нужен root");
+                    styleHealthBadge(ovMemHealthBadge, "нужен root", -1);
+                    updateHealthBar(ovMemBarFill, ovMemBarRest, 0, INK_MUTED);
+                    ovUfsModelRow.setText("нужен root");
+                    ovUfsWearRow.setText("нужен root");
+                    ovUfsEolRow.setText("нужен root");
+                    ovStorageDataRow.setText("нужен root");
+                    ovRamHealthRow.setText("нужен root");
                 }
                 ovGamesCount.setText(selectedGames.size() + " в списке");
             } else if (currentTab == TAB_GAMES) {
                 updateGamesFilterVisual();
             } else if (currentTab == TAB_TUNING && swEnabled != null) {
                 boolean ready = s.hasRoot && s.hasV2Kernel;
+                boolean v3Ready = s.hasRoot && s.hasV3Kernel;
                 swEnabled.setChecked(s.enabled, false); swEnabled.setEnabled(ready);
+                swAdaptiveBoost.setChecked(s.adaptiveBoost, false); swAdaptiveBoost.setEnabled(v3Ready);
+                swDeepSleep.setChecked(s.deepSleep, false); swDeepSleep.setEnabled(v3Ready);
+                swAutoEngines.setChecked(s.autoDetectEngines, false); swAutoEngines.setEnabled(v3Ready);
                 swIsolation.setChecked(s.coreIsolation, false); swIsolation.setEnabled(ready);
                 swTopBoost.setChecked(s.topBoost, false); swTopBoost.setEnabled(ready);
                 swBgReclaim.setChecked(s.bgReclaim, false); swBgReclaim.setEnabled(ready);
@@ -2215,7 +3104,7 @@ public final class MainActivity extends Activity {
                     vidStatePill.setBackground(roundRect(this, BG_SURFACE, BORDER_SUBTLE, 99));
                 }
 
-                swVideoEco.setChecked(s.videoEcoActive, false);
+                swVideoEco.setChecked(s.hasV3Kernel ? s.videoForce : s.videoEcoActive, false);
                 swVideoEco.setEnabled(ready);
 
                 if (ready) {
@@ -2226,16 +3115,22 @@ public final class MainActivity extends Activity {
                     vidPowerChip.setText(String.format(Locale.US, "%.1f Вт · %s", watts,
                             hzMode == 0 ? "60 Гц" : (hzMode == 1 ? "Авто" : "120 Гц")));
                     vidHzRow.setText(hzLabel);
+                    if (vidCoresRow != null) {
+                        vidCoresRow.setText(s.hasV3Kernel
+                                ? String.format(Locale.US, "Big %d/3 · Prime %d/1", s.activeBigCores, s.activePrimeCores)
+                                : "v2.0");
+                    }
                     vidVenusRow.setText(s.venusDdrCur > 0
                             ? ("активен · " + s.venusDdrCur + " MB/s")
                             : "ожидание · HW 4K60");
                     vidCpuCapRow.setText(s.cpu4ScaleMaxMHz + " / " + s.cpu7ScaleMaxMHz + " MHz");
-                    vidGpuCapRow.setText(s.gpuMaxMHz + " MHz · Boost " + s.adrenoBoost);
+                    vidGpuCapRow.setText(s.gpuMaxMHz + " MHz · Boost " + (gaming ? s.adrenoBoost : 0));
                     vidDdrRow.setText(s.ddrCur + " MB/s (порог " + (s.ddrFloor == 0 ? "Авто" : String.valueOf(s.ddrFloor)) + ")");
                 } else {
                     vidWatts.setText("нужен root");
                     vidPowerChip.setText("нет root");
                     vidHzRow.setText("нужен root");
+                    if (vidCoresRow != null) vidCoresRow.setText("нужен root");
                     vidVenusRow.setText("нужен root");
                     vidCpuCapRow.setText("нужен root");
                     vidGpuCapRow.setText("нужен root");
@@ -2245,9 +3140,11 @@ public final class MainActivity extends Activity {
                 updateSegmentSelection(vidHzSegBtns, hzMode);
                 for (TextView b : vidHzSegBtns) { b.setEnabled(ready); b.setAlpha(a); }
 
-                int profIdx = KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_PROFILE, 0);
+                int profIdx = s.hasV3Kernel ? s.videoProfile
+                        : KernelBridge.prefs(this).getInt(KernelBridge.KEY_VIDEO_PROFILE, 0);
                 updateSegmentSelection(vidProfSegBtns, clamp(profIdx, 0, 2));
                 for (TextView b : vidProfSegBtns) { b.setEnabled(ready); b.setAlpha(a); }
+                updateVideosFilterVisual();
 
                 updateSegmentSelection(vidColorSegBtns, matchVideoColorPreset());
                 for (TextView b : vidColorSegBtns) { b.setEnabled(ready); b.setAlpha(a); }
@@ -2291,20 +3188,605 @@ public final class MainActivity extends Activity {
 
                 if (s.hasRoot) {
                     String stLabel = translateBatStatus(s.batStatus);
-                    tvBatPowerInfo.setText(String.format(Locale.US,
-                            "Заряд %d%% · Температура %.1f °C · %s",
-                            s.batLevel, s.batTempDeciC / 10.0, stLabel));
+                    int desMah = s.batChargeDesignUah > 0 ? (s.batChargeDesignUah / 1000) : 8720;
+                    int curFullMah = s.batChargeFullUah > 0 ? (s.batChargeFullUah / 1000) : 0;
+                    if (curFullMah > 0) {
+                        int hp = clamp((int) Math.round(curFullMah * 100.0 / desMah), 0, 100);
+                        String cyc = s.batCycleCount >= 0 ? (" · " + s.batCycleCount + " ц.") : "";
+                        tvBatPowerInfo.setText(String.format(Locale.US,
+                                "Заряд %d%% · Здоровье %d%% (%d/%d мА·ч%s) · %.1f °C · %s",
+                                s.batLevel, hp, curFullMah, desMah, cyc, s.batTempDeciC / 10.0, stLabel));
+                    } else {
+                        tvBatPowerInfo.setText(String.format(Locale.US,
+                                "Заряд %d%% · Температура %.1f °C · %s",
+                                s.batLevel, s.batTempDeciC / 10.0, stLabel));
+                    }
+                    bindPowerAnalyticsPanel(s);
                 } else {
                     tvBatPowerInfo.setText("Для чтения телеметрии питания требуется доступ root");
+                    bindPowerAnalyticsNoRoot();
                 }
                 swInputSuspend.setChecked(s.inputSuspend == 1, false);
                 swInputSuspend.setEnabled(s.hasRoot);
                 boolean bootOn = KernelBridge.prefs(this).getBoolean(KernelBridge.KEY_BOOT_APPLY, true);
                 swBootApply.setChecked(bootOn, false);
+
+                // Battery Calibration Panel live updates
+                if (calStateBadge != null) {
+                    android.content.SharedPreferences cp = KernelBridge.prefs(this);
+                    boolean calAct = cp.getBoolean(KernelBridge.KEY_CAL_ACTIVE, false);
+                    int stage = cp.getInt(KernelBridge.KEY_CAL_STAGE, 0);
+                    int baseFull = cp.getInt(KernelBridge.KEY_CAL_BASE_FULL, 0);
+                    int curFull = s.batChargeFullUah > 0 ? (s.batChargeFullUah / 1000) : 0;
+                    int desMah = s.batChargeDesignUah > 0 ? (s.batChargeDesignUah / 1000) : 8720;
+
+                    if (calAct) {
+                        if (stage <= 1) {
+                            styleHealthBadge(calStateBadge, "Шаг 1/3 · Разряд", 1);
+                            updateHealthBar(calBarFill, calBarRest, 25, STATE_WARN);
+                            calGuideText.setText(String.format(Locale.US,
+                                    "Шаг 1 из 3: Отключите зарядку и разрядите планшет до 10%% или ниже (сейчас %d%%). " +
+                                    "Обход зарядки отключён; при достижении 10%% шаг 2 включится автоматически.",
+                                    s.batLevel));
+                        } else if (stage == 2) {
+                            styleHealthBadge(calStateBadge, "Шаг 2/3 · Заряд", 1);
+                            int pctBar = 33 + clamp((int) Math.round(s.batLevel * 0.42), 0, 42);
+                            updateHealthBar(calBarFill, calBarRest, pctBar, ACCENT);
+                            calGuideText.setText(
+                                    "Шаг 2 из 3: Подключите зарядку и заряжайте непрерывно до 100%. " +
+                                    "Держите температуру батареи в пределах 15-42 °C, чтобы BMS записала реальную ёмкость.");
+                        } else {
+                            styleHealthBadge(calStateBadge, "Шаг 3/3 · Добор", 0);
+                            updateHealthBar(calBarFill, calBarRest, 88, STATE_OK);
+                            calGuideText.setText(
+                                    "Шаг 3 из 3: Не отключайте кабель при 100%! Идёт фаза насыщения CV: ждём падения тока ниже 150 мА " +
+                                    "или статуса «Заряжено», после чего batterystats сбросится автоматически.");
+                        }
+                        calPrimaryBtn.setText("Остановить калибровку");
+                        calSkipBtn.setVisibility(stage <= 1 ? View.VISIBLE : View.GONE);
+                    } else if (stage == 4) {
+                        styleHealthBadge(calStateBadge, "Готово · 100%", 0);
+                        updateHealthBar(calBarFill, calBarRest, 100, STATE_OK);
+                        calGuideText.setText(
+                                "Калибровка BMS завершена и статистика Android сброшена. " +
+                                "Можно отключать зарядку; при сильном дрейфе повторите цикл через 2-3 дня.");
+                        calPrimaryBtn.setText("Запустить новый цикл");
+                        calSkipBtn.setVisibility(View.GONE);
+                    } else {
+                        styleHealthBadge(calStateBadge, "Выключен", -1);
+                        updateHealthBar(calBarFill, calBarRest, 0, INK_MUTED);
+                        calGuideText.setText(
+                                "Калибрует контроллер Qualcomm FG (qpnp-fg-gen4) и статистику Android: 1) разряд до <=10%, " +
+                                "2) непрерывный заряд до 100% + добор тока (<150 мА) при 15-42 °C, 3) сброс batterystats.");
+                        calPrimaryBtn.setText("Запустить калибровку");
+                        calSkipBtn.setVisibility(View.GONE);
+                    }
+
+                    calPrimaryBtn.setEnabled(s.hasRoot);
+                    calPrimaryBtn.setAlpha(ka);
+                    calResetStatsBtn.setEnabled(s.hasRoot);
+                    calResetStatsBtn.setAlpha(ka);
+                    calSkipBtn.setEnabled(s.hasRoot);
+                    calSkipBtn.setAlpha(ka);
+
+                    if (s.hasRoot) {
+                        double vNow = s.batVoltageUv / 1e6;
+                        int ma = Math.abs(s.batCurrentUa) / 1000;
+                        String dir = s.batCurrentUa < 0 ? "+" : "-";
+                        String rawPart = s.batCapacityRaw >= 0
+                                ? String.format(Locale.US, " (raw %.1f%%)", s.batCapacityRaw / 100.0) : "";
+                        String ocvPart = s.batVoltageOcvUv > 0
+                                ? String.format(Locale.US, " · OCV %.2f В", s.batVoltageOcvUv / 1e6) : "";
+                        calLiveRow.setText(String.format(Locale.US, "%d%%%s · %.2f В%s · %s%d мА",
+                                s.batLevel, rawPart, vNow, ocvPart, dir, ma));
+
+                        if ((calAct || stage == 4) && baseFull > 0 && curFull > 0) {
+                            int diff = curFull - baseFull;
+                            String dStr = diff == 0 ? "0" : (diff > 0 ? ("+" + diff) : String.valueOf(diff));
+                            calCapDeltaRow.setText(String.format(Locale.US, "%d -> %d мА·ч (%s) · SOH %d%%",
+                                    baseFull, curFull, dStr, s.batSohPct));
+                        } else if (curFull > 0) {
+                            calCapDeltaRow.setText(String.format(Locale.US, "%d / %d мА·ч · SOH %d%%",
+                                    curFull, desMah, s.batSohPct));
+                        } else {
+                            calCapDeltaRow.setText("нет данных BMS");
+                        }
+
+                        double tC = s.batTempDeciC / 10.0;
+                        boolean tOk = tC >= 15.0 && tC <= 42.0;
+                        String chgT = TextUtils.isEmpty(s.batChargeType) ? translateBatStatus(s.batStatus) : s.batChargeType;
+                        calPhaseRow.setText(String.format(Locale.US, "%.1f °C (%s) · %s",
+                                tC, tOk ? "норма BMS" : "вне 15-42 °C", chgT));
+                        calPhaseRow.setTextColor(tOk ? INK_PRIMARY : STATE_WARN);
+                    } else {
+                        calLiveRow.setText("нужен root");
+                        calCapDeltaRow.setText("нужен root");
+                        calPhaseRow.setText("нужен root");
+                        calPhaseRow.setTextColor(INK_PRIMARY);
+                    }
+                }
             }
         } finally {
             suppressControlCallbacks = false;
         }
+    }
+
+    private static final class PowerMetrics {
+        boolean usbConnected;
+        boolean charging;
+        boolean bypassActive;
+        double chargerInW;
+        double effVbusV;
+        double effInA;
+        double adapterMaxW;
+        double adapterMaxV;
+        double adapterMaxA;
+        double batV;
+        double batNetW;     // positive = into battery, negative = draining
+        double batAbsW;
+        double sysDrawW;    // estimated system load while plugged in
+        double avgDrainW;
+        double ratePctPerHr;
+        int etaMinutes;
+        String protoShort;
+        String protoFull;
+    }
+
+    private PowerMetrics computePowerMetrics(KernelBridge.Snapshot s) {
+        PowerMetrics m = new PowerMetrics();
+        m.bypassActive = (s.inputSuspend == 1);
+        m.usbConnected = (s.usbOnline == 1 || "Charging".equals(s.batStatus)
+                || "Full".equals(s.batStatus) || s.usbVoltageUv > 3600000);
+        m.charging = m.usbConnected && !m.bypassActive
+                && ("Charging".equals(s.batStatus) || s.batCurrentUa < -50000);
+
+        m.batV = s.batVoltageUv / 1e6;
+        double batA = Math.abs(s.batCurrentUa) / 1e6;
+        m.batAbsW = m.batV * batA;
+        m.batNetW = (s.batCurrentUa < 0) ? m.batAbsW : -m.batAbsW;
+
+        double smbV = s.usbVoltageUv > 100000 ? (s.usbVoltageUv / 1e6)
+                : (s.usbVoltageUv > 100 ? s.usbVoltageUv / 1e3 : 0.0);
+        double smbA = Math.abs(s.usbInputCurrNowUa) / 1e6;
+        double cpV = s.cpBusVoltRaw > 100000 ? (s.cpBusVoltRaw / 1e6)
+                : (s.cpBusVoltRaw > 100 ? s.cpBusVoltRaw / 1e3 : 0.0);
+        double cpA = s.cpBusCurrRaw > 20000 ? (s.cpBusCurrRaw / 1e6)
+                : (s.cpBusCurrRaw / 1e3);
+
+        double smbW = (smbV > 0.5 && smbA > 0.01) ? (smbV * smbA) : 0.0;
+        double cpW = (s.cpChargingEnabled == 1 && cpV > 0.5 && cpA > 0.05) ? (cpV * cpA) : 0.0;
+        double rawInW = smbW + cpW;
+
+        m.effVbusV = (cpW > 0.5 && cpV > 0.5) ? cpV : smbV;
+        if (m.usbConnected && !m.bypassActive) {
+            if (rawInW < 0.25 && m.batNetW > 0.3) {
+                m.chargerInW = m.batNetW / 0.89;
+            } else if (m.batNetW > 0.3 && rawInW < m.batNetW) {
+                m.chargerInW = Math.max(rawInW, m.batNetW / 0.92);
+            } else {
+                m.chargerInW = rawInW;
+            }
+            if (m.effVbusV > 0.5) {
+                m.effInA = m.chargerInW / m.effVbusV;
+            } else {
+                m.effInA = smbA + (s.cpChargingEnabled == 1 ? cpA : 0.0);
+            }
+            m.sysDrawW = Math.max(0.0, m.chargerInW - m.batNetW);
+        } else if (m.bypassActive && m.usbConnected) {
+            m.chargerInW = rawInW;
+            m.effInA = (m.effVbusV > 0.5) ? (rawInW / m.effVbusV) : smbA;
+            m.sysDrawW = rawInW;
+        }
+
+        m.adapterMaxV = s.usbVoltMaxUv > 100000 ? (s.usbVoltMaxUv / 1e6) : 0.0;
+        m.adapterMaxA = s.usbCurrMaxUa > 10000 ? (s.usbCurrMaxUa / 1e6) : 0.0;
+        m.adapterMaxW = m.adapterMaxV * m.adapterMaxA;
+
+        // Protocol label
+        if (!m.usbConnected) {
+            m.protoShort = "Батарея";
+            m.protoFull = "От батареи";
+        } else if (s.cpChargingEnabled == 1 || s.usbQuickChargeType >= 3) {
+            m.protoShort = s.usbPdActive == 2 ? "PD PPS 33W" : "Mi Turbo";
+            m.protoFull = (s.usbPdActive == 2 ? "USB-PD PPS + 2:1 Pump" : "QC3+ / Mi Turbo (2:1 Pump)");
+        } else if (s.usbPdActive == 2) {
+            m.protoShort = "PD PPS";
+            m.protoFull = "USB-PD PPS";
+        } else if (s.usbPdActive == 1 || "USB_PD".equalsIgnoreCase(s.usbRealType)) {
+            m.protoShort = "USB-PD";
+            m.protoFull = "USB Power Delivery";
+        } else if (s.usbRealType != null && s.usbRealType.contains("HVDCP")) {
+            m.protoShort = "QC Fast";
+            m.protoFull = "Qualcomm Quick Charge (" + s.usbRealType + ")";
+        } else if ("USB_DCP".equalsIgnoreCase(s.usbRealType)) {
+            m.protoShort = "AC DCP";
+            m.protoFull = "Сетевой адаптер (DCP 5V)";
+        } else if ("USB_CDP".equalsIgnoreCase(s.usbRealType)) {
+            m.protoShort = "USB CDP";
+            m.protoFull = "Порт ПК (CDP 1.5A)";
+        } else if ("USB".equalsIgnoreCase(s.usbRealType) || "USB_SDP".equalsIgnoreCase(s.usbRealType)) {
+            m.protoShort = "USB ПК";
+            m.protoFull = "Обычный USB-порт (SDP 0.5A)";
+        } else {
+            m.protoShort = TextUtils.isEmpty(s.usbRealType) ? "USB-C" : s.usbRealType;
+            m.protoFull = m.protoShort;
+        }
+
+        // Track rolling session wattage
+        boolean isChgMode = m.usbConnected && !m.bypassActive;
+        if (isChgMode != lastWasCharging) {
+            lastWasCharging = isChgMode;
+            pwrSessionWatts.clear();
+            pwrSessionMinW = Double.MAX_VALUE;
+            pwrSessionPeakW = 0.0;
+        }
+        double sampleW = isChgMode ? m.chargerInW : m.batAbsW;
+        if (sampleW > 0.05) {
+            pwrSessionWatts.add(sampleW);
+            if (pwrSessionWatts.size() > 20) pwrSessionWatts.remove(0);
+            if (sampleW < pwrSessionMinW) pwrSessionMinW = sampleW;
+            if (sampleW > pwrSessionPeakW) pwrSessionPeakW = sampleW;
+        }
+        double sum = 0.0;
+        for (double w : pwrSessionWatts) sum += w;
+        m.avgDrainW = pwrSessionWatts.isEmpty() ? sampleW : (sum / pwrSessionWatts.size());
+
+        // Rate (%/h) & ETA
+        double fullMah = s.batChargeFullUah > 100000 ? (s.batChargeFullUah / 1000.0) : 6000.0;
+        double refCurrMa = Math.abs(s.batCurrentAvgUa != 0 ? s.batCurrentAvgUa : s.batCurrentUa) / 1000.0;
+        if (refCurrMa < 5.0) refCurrMa = Math.abs(s.batCurrentUa) / 1000.0;
+        m.ratePctPerHr = fullMah > 0 ? (refCurrMa / fullMah) * 100.0 : 0.0;
+
+        if (m.charging) {
+            if (s.batTimeToFullSec > 60 && s.batTimeToFullSec < 86400) {
+                m.etaMinutes = s.batTimeToFullSec / 60;
+            } else if (refCurrMa > 40.0 && s.batLevel < 100) {
+                double remMah = fullMah * (100 - s.batLevel) / 100.0;
+                m.etaMinutes = (int) Math.round((remMah / refCurrMa) * 60.0);
+            }
+        } else if (!m.usbConnected && refCurrMa > 30.0) {
+            if (s.batTimeToEmptySec > 60 && s.batTimeToEmptySec < 360000) {
+                m.etaMinutes = s.batTimeToEmptySec / 60;
+            } else {
+                double curMah = s.batChargeCounterUah > 10000
+                        ? (s.batChargeCounterUah / 1000.0)
+                        : (fullMah * s.batLevel / 100.0);
+                m.etaMinutes = (int) Math.round((curMah / refCurrMa) * 60.0);
+            }
+        }
+        return m;
+    }
+
+    private void bindPowerAnalyticsNoRoot() {
+        if (pwrStateBadge == null) return;
+        styleHealthBadge(pwrStateBadge, "нужен root", -1);
+        pwrInHeroVal.setText("н/д");
+        pwrInHeroSub.setText("Требуется доступ root");
+        pwrBatHeroVal.setText("н/д");
+        pwrBatHeroSub.setText("Требуется доступ root");
+        pwrProtoRow.setText("нужен root");
+        pwrSysLoadRow.setText("нужен root");
+        pwrRateEtaRow.setText("нужен root");
+        pwrThermRow.setText("нужен root");
+        pwrAdviceBox.removeAllViews();
+    }
+
+    private void bindPowerAnalyticsPanel(KernelBridge.Snapshot s) {
+        if (pwrStateBadge == null) return;
+        PowerMetrics m = computePowerMetrics(s);
+
+        if (m.bypassActive && m.usbConnected) {
+            styleHealthBadge(pwrStateBadge, String.format(Locale.US, "Обход · %.1f Вт", m.chargerInW), 0);
+        } else if (m.charging) {
+            int tier;
+            if (s.batTempDeciC >= 390 || s.batChargeCtrlLimit >= 5) tier = 2;
+            else if (s.batLevel >= 85 || m.chargerInW >= 15.0) tier = 0;
+            else if (m.chargerInW >= 5.0) tier = 1;
+            else tier = 2;
+            styleHealthBadge(pwrStateBadge, String.format(Locale.US, "+%.1f Вт · %s", m.chargerInW, m.protoShort), tier);
+        } else if ("Full".equals(s.batStatus)) {
+            styleHealthBadge(pwrStateBadge, "Заряжено · 100%", 0);
+        } else {
+            int tier = m.batAbsW <= 3.0 ? 0 : (m.batAbsW <= 4.8 ? 1 : 2);
+            styleHealthBadge(pwrStateBadge, String.format(Locale.US, "-%.2f Вт · %.1f%%/ч", m.batAbsW, m.ratePctPerHr), tier);
+        }
+
+        // Hero Left: Adapter Input
+        if (m.usbConnected) {
+            pwrInHeroVal.setText(String.format(Locale.US, "%.1f Вт", m.chargerInW));
+            pwrInHeroVal.setTextColor(m.bypassActive ? ACCENT : (m.chargerInW >= 15.0 ? STATE_OK : INK_PRIMARY));
+            String cpTag = s.cpChargingEnabled == 1 ? " · 2:1 Pump" : "";
+            pwrInHeroSub.setText(String.format(Locale.US, "%.2f В · %.2f А · %s%s",
+                    m.effVbusV, m.effInA, m.protoShort, cpTag));
+        } else {
+            pwrInHeroVal.setText("0.0 Вт");
+            pwrInHeroVal.setTextColor(INK_MUTED);
+            pwrInHeroSub.setText("Адаптер не подключён");
+        }
+
+        // Hero Right: Battery Net
+        String sign = m.batNetW >= 0 ? "+" : "-";
+        pwrBatHeroVal.setText(String.format(Locale.US, "%s%.2f Вт", sign, m.batAbsW));
+        pwrBatHeroVal.setTextColor(m.batNetW > 0.2 ? STATE_OK : (m.batAbsW > 4.8 ? STATE_WARN : INK_PRIMARY));
+        int ma = Math.abs(s.batCurrentUa) / 1000;
+        String etaPart = m.etaMinutes > 0 ? (" · ~" + formatDurationMin(m.etaMinutes)) : "";
+        pwrBatHeroSub.setText(String.format(Locale.US, "%.2f В · %s%d мА%s",
+                m.batV, sign, ma, etaPart));
+
+        // Detailed rows
+        if (m.usbConnected) {
+            if (m.adapterMaxW > 1.0) {
+                pwrProtoRow.setText(String.format(Locale.US, "%s (лимит %.0f В/%.1f А · %.0f Вт)",
+                        m.protoFull, m.adapterMaxV, m.adapterMaxA, m.adapterMaxW));
+            } else {
+                pwrProtoRow.setText(m.protoFull);
+            }
+            int effPct = (m.chargerInW > 0.5 && m.batNetW > 0)
+                    ? clamp((int) Math.round((m.batNetW / m.chargerInW) * 100.0), 0, 100) : 0;
+            if (m.bypassActive) {
+                pwrSysLoadRow.setText(String.format(Locale.US, "Питание от сети ~%.1f Вт (АКБ отключён)", m.sysDrawW));
+            } else {
+                pwrSysLoadRow.setText(String.format(Locale.US, "Система ~%.1f Вт · в АКБ %d%% · пик %.1f Вт",
+                        m.sysDrawW, effPct, Math.max(m.chargerInW, pwrSessionPeakW)));
+            }
+            pwrRateEtaRow.setText(m.etaMinutes > 0
+                    ? String.format(Locale.US, "+%.1f%%/ч · до 100%% ~%s", m.ratePctPerHr, formatDurationMin(m.etaMinutes))
+                    : String.format(Locale.US, "+%.1f%%/ч · %s", m.ratePctPerHr, translateBatStatus(s.batStatus)));
+        } else {
+            int brPct = s.screenBrightness >= 0 ? clamp((int) Math.round(s.screenBrightness * 100.0 / 255.0), 0, 100) : -1;
+            int hzMode = KernelBridge.inferRefreshMode(s.refreshMinHz, s.refreshPeakHz);
+            String hzStr = hzMode == 0 ? "60 Гц" : (hzMode == 1 ? "Авто 60-120" : "120 Гц");
+            pwrProtoRow.setText(brPct >= 0
+                    ? String.format(Locale.US, "От батареи · яркость %d%% · %s", brPct, hzStr)
+                    : ("От батареи · " + hzStr));
+            double minW = pwrSessionMinW < 999.0 ? pwrSessionMinW : m.batAbsW;
+            double peakW = pwrSessionPeakW > 0.0 ? pwrSessionPeakW : m.batAbsW;
+            pwrSysLoadRow.setText(String.format(Locale.US, "Ср. %.2f Вт · мин %.2f · пик %.2f Вт",
+                    m.avgDrainW, minW, peakW));
+            pwrRateEtaRow.setText(m.etaMinutes > 0
+                    ? String.format(Locale.US, "-%.1f%%/ч · осталось ~%s", m.ratePctPerHr, formatDurationMin(m.etaMinutes))
+                    : String.format(Locale.US, "-%.1f%%/ч", m.ratePctPerHr));
+        }
+
+        StringBuilder therm = new StringBuilder();
+        therm.append(String.format(Locale.US, "АКБ %.1f °C", s.batTempDeciC / 10.0));
+        if (s.batChargerTempDeciC > 0) {
+            therm.append(String.format(Locale.US, " · SMB5 %.1f °C", s.batChargerTempDeciC / 10.0));
+        }
+        if (s.batChargeCtrlLimit >= 0 && s.batChargeCtrlLimitMax > 0) {
+            therm.append(String.format(Locale.US, " · Лимит %d/%d", s.batChargeCtrlLimit, s.batChargeCtrlLimitMax));
+        }
+        pwrThermRow.setText(therm.toString());
+        pwrThermRow.setTextColor((s.batTempDeciC >= 390 || s.batChargeCtrlLimit >= 5) ? STATE_WARN : INK_PRIMARY);
+
+        // Live Analysis & Actionable Optimization Advice
+        renderPowerAdvice(s, m);
+    }
+
+    private void renderPowerAdvice(KernelBridge.Snapshot s, PowerMetrics m) {
+        pwrAdviceBox.removeAllViews();
+
+        TextView head = new TextView(this);
+        head.setText("Анализ и предложения по оптимизации");
+        head.setTextColor(INK_PRIMARY);
+        head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        head.setTypeface(SANS_MEDIUM);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.bottomMargin = dp(this, 8);
+        pwrAdviceBox.addView(head, hlp);
+
+        int count = 0;
+        double batC = s.batTempDeciC / 10.0;
+        int hzMode = KernelBridge.inferRefreshMode(s.refreshMinHz, s.refreshPeakHz);
+        int brPct = s.screenBrightness >= 0 ? clamp((int) Math.round(s.screenBrightness * 100.0 / 255.0), 0, 100) : -1;
+        boolean gaming = "GAME".equalsIgnoreCase(s.state);
+
+        if (m.usbConnected && !m.bypassActive) {
+            // Charging diagnostics
+            if (batC >= 39.0 || s.batChargeCtrlLimit >= 5) {
+                addAdviceCard(2,
+                        String.format(Locale.US, "Термоограничение зарядки (%.1f °C, лимит %d/%d)",
+                                batC, Math.max(0, s.batChargeCtrlLimit), s.batChargeCtrlLimitMax),
+                        "Контроллер режет ток из-за нагрева. Уберите нагрузку, снимите чехол или включите обход зарядки.",
+                        "Включить обход", () -> quickEnableBypass());
+                count++;
+            }
+            if ((gaming || m.sysDrawW >= 4.5) && count < 3) {
+                addAdviceCard(1,
+                        String.format(Locale.US, "Высокая нагрузка от сети (система ~%.1f Вт)", m.sysDrawW),
+                        "Одновременная нагрузка и зарядка ускоряют деградацию АКБ. Включите обход зарядки (input_suspend).",
+                        "Обход зарядки", () -> quickEnableBypass());
+                count++;
+            }
+            if (m.charging && m.chargerInW < 7.5 && s.batLevel < 80 && batC < 38.0 && count < 3) {
+                addAdviceCard(1,
+                        String.format(Locale.US, "Медленный адаптер или кабель (%.1f Вт, %s)", m.chargerInW, m.protoShort),
+                        "Pad 5 поддерживает до 33 Вт (USB-PD PPS / QC3+). Проверьте кабель Type-C или подключите блок PD 18-33 Вт.",
+                        null, null);
+                count++;
+            }
+            if (s.batLevel >= 88 && m.charging && count < 3) {
+                addAdviceCard(0,
+                        String.format(Locale.US, "Финальная фаза насыщения CV (%d%% · %.1f Вт)", s.batLevel, m.chargerInW),
+                        "Снижение мощности после 85-88% нормально для защиты химии Li-poly. Для калибровки BMS дождитесь <150 мА.",
+                        null, null);
+                count++;
+            }
+            if (count == 0) {
+                addAdviceCard(0,
+                        String.format(Locale.US, "Оптимальная зарядка: %.1f Вт (%s, %.1f °C)",
+                                m.chargerInW, m.protoShort, batC),
+                        "Контроллер питания работает в штатном режиме без перегрева и ограничений.",
+                        null, null);
+            }
+        } else if (m.bypassActive && m.usbConnected) {
+            addAdviceCard(0,
+                    "Активен обход зарядки от адаптера",
+                    "Планшет питается напрямую от сети без износа и нагрева батареи. Отключите обход, когда нужно зарядить АКБ.",
+                    "Вернуть зарядку", () -> quickDisableBypass());
+        } else {
+            // Discharging diagnostics
+            if (hzMode == 2 && !gaming) {
+                addAdviceCard(1,
+                        "Зафиксирована частота 120 Гц вне игр",
+                        "Постоянные 120 Гц добавляют 15-25% расхода. Режим «Авто 60-120 Гц» сохранит плавность прокрутки и сэкономит заряд.",
+                        "Авто 60-120 Гц", () -> quickSetAutoHz());
+                count++;
+            }
+            if (s.ddrFloor > 0 && !gaming && count < 3) {
+                addAdviceCard(1,
+                        "Постоянный порог шины LPDDR4X (" + s.ddrFloor + " MB/s)",
+                        "Вне игр лучше держать «Авто (0)»: шина памяти будет снижать частоту в простое и экономить 0.4-0.8 Вт.",
+                        "DDR в Авто", () -> quickResetDdrFloor());
+                count++;
+            }
+            if (brPct >= 80 && m.batAbsW >= 3.5 && count < 3) {
+                addAdviceCard(1,
+                        String.format(Locale.US, "Высокая яркость экрана (%d%% · %.2f Вт)", brPct, m.batAbsW),
+                        "Подсветка 11-дюймового IPS-экрана на максимуме потребляет ~2.5-3.2 Вт. Снижение до 55-65% добавит +1.5-2.5 ч экрана.",
+                        null, null);
+                count++;
+            }
+            int ramFreePct = s.memTotalKb > 0
+                    ? clamp((int) Math.round(s.memAvailKb * 100.0 / s.memTotalKb), 0, 100) : 50;
+            if (ramFreePct < 22 && count < 3) {
+                addAdviceCard(1,
+                        "Низкий запас свободной ОЗУ (" + ramFreePct + "%)",
+                        "Фоновые процессы нагружают планировщик. Сжатие неактивного фона в ZSTD снизит пробуждения CPU.",
+                        "Сжать в ZSTD", () -> triggerReclaim(applyAllBtn));
+                count++;
+            }
+            if (m.batAbsW >= 4.2 && !gaming && !"VIDEO".equalsIgnoreCase(s.state) && count < 3) {
+                addAdviceCard(1,
+                        String.format(Locale.US, "Повышенный расход (%.2f Вт · %.1f%%/ч)", m.batAbsW, m.ratePctPerHr),
+                        "Если смотрите видео, добавьте приложение во вкладку «Видео» для автоматического усыпления ядер CPU 4-7.",
+                        null, null);
+                count++;
+            }
+            int desMah = s.batChargeDesignUah > 0 ? (s.batChargeDesignUah / 1000) : 8720;
+            int fullMah = s.batChargeFullUah > 0 ? (s.batChargeFullUah / 1000) : 0;
+            if (fullMah > 0 && (fullMah * 100 / desMah) < 75 && count < 3) {
+                addAdviceCard(1,
+                        String.format(Locale.US, "Износ батареи: %d / %d мА·ч (%d%%)",
+                                fullMah, desMah, (fullMah * 100 / desMah)),
+                        "Проведите 1 полный цикл в «Режиме калибровки батареи» ниже, чтобы уточнить реальную ёмкость BMS.",
+                        null, null);
+                count++;
+            }
+            if (count == 0) {
+                addAdviceCard(0,
+                        String.format(Locale.US, "Отличная автономность: %.2f Вт (%.1f%%/ч)",
+                                m.batAbsW, m.ratePctPerHr),
+                        String.format(Locale.US, "Режим ядра: %s · Big %d/3 · Prime %d/1 · шины в авто-режиме. Оптимизаций не требуется.",
+                                s.state, s.activeBigCores, s.activePrimeCores),
+                        null, null);
+            }
+        }
+    }
+
+    private void addAdviceCard(int tier, String title, String detail, String actionLabel, Runnable action) {
+        int bg = tier == 2 ? STATE_ERR_BG : (tier == 1 ? STATE_WARN_BG : STATE_OK_BG);
+        int bd = tier == 2 ? STATE_ERR_BORDER : (tier == 1 ? STATE_WARN_BORDER : STATE_OK_BORDER);
+        int ink = tier == 2 ? STATE_ERR : (tier == 1 ? STATE_WARN : STATE_OK);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundRect(this, bg, bd, RADIUS_CONTROL_DP));
+        card.setPadding(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(ink);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setTypeface(SANS_MEDIUM);
+        topRow.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        if (actionLabel != null && action != null) {
+            TextView btn = new TextView(this);
+            btn.setText(actionLabel);
+            btn.setTextColor(INK_PRIMARY);
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            btn.setTypeface(SANS_MEDIUM);
+            btn.setPadding(dp(this, 10), dp(this, 5), dp(this, 10), dp(this, 5));
+            btn.setBackground(rippleSurface(this, BG_ELEVATED, BORDER_STRONG, ACCENT_RIPPLE, 6));
+            btn.setClickable(true);
+            attachTactilePress(btn);
+            btn.setOnClickListener(v -> action.run());
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.leftMargin = dp(this, 10);
+            topRow.addView(btn, blp);
+        }
+        card.addView(topRow);
+
+        TextView d = bodyText(this, detail);
+        d.setTextColor(INK_SECONDARY);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = dp(this, 3);
+        card.addView(d, dlp);
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.bottomMargin = dp(this, 8);
+        pwrAdviceBox.addView(card, clp);
+    }
+
+    private void quickEnableBypass() {
+        KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_INPUT_SUSPEND, 1).apply();
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.writeSysfs("/sys/class/power_supply/battery/input_suspend", "1");
+            mainHandler.post(() -> {
+                showBanner(ok ? "Обход зарядки включён" : "Не удалось включить обход зарядки", ok ? 0 : 2);
+                refreshSnapshot(false);
+            });
+        });
+    }
+
+    private void quickDisableBypass() {
+        KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_INPUT_SUSPEND, 0).apply();
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.writeSysfs("/sys/class/power_supply/battery/input_suspend", "0");
+            mainHandler.post(() -> {
+                showBanner(ok ? "Обычная зарядка восстановлена" : "Не удалось отключить обход зарядки", ok ? 0 : 2);
+                refreshSnapshot(false);
+            });
+        });
+    }
+
+    private void quickSetAutoHz() {
+        KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_PRE_VIDEO_HZ, 1).apply();
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.setRefreshRateMode(1);
+            mainHandler.post(() -> {
+                showBanner(ok ? "Частота экрана переключена на Авто 60-120 Гц" : "Ошибка переключения частоты", ok ? 0 : 2);
+                refreshSnapshot(false);
+            });
+        });
+    }
+
+    private void quickResetDdrFloor() {
+        KernelBridge.prefs(this).edit().putInt(KernelBridge.KEY_DDR_FLOOR, 0).apply();
+        ioExec.execute(() -> {
+            boolean ok = KernelBridge.writeNabuNode("ddr_floor", "0");
+            mainHandler.post(() -> {
+                showBanner(ok ? "Порог шины LPDDR4X сброшен в Авто (0)" : "Ошибка записи ddr_floor", ok ? 0 : 2);
+                refreshSnapshot(false);
+            });
+        });
+    }
+
+    private static String formatDurationMin(int mins) {
+        if (mins <= 0) return "н/д";
+        int h = mins / 60;
+        int m = mins % 60;
+        if (h <= 0) return m + " мин";
+        return String.format(Locale.US, "%d ч %02d м", h, m);
     }
 
     private static String translateBatStatus(String st) {
@@ -2315,6 +3797,38 @@ public final class MainActivity extends Activity {
             case "Not charging": return "Без зарядки";
             case "Full":         return "Заряжено";
             default:             return st;
+        }
+    }
+
+    private static String translateBatHealth(String h) {
+        if (h == null || h.isEmpty()) return "Норма";
+        switch (h) {
+            case "Good":         return "Норма";
+            case "Overheat":     return "Перегрев";
+            case "Dead":         return "Неисправна";
+            case "Over voltage": return "Перенапряжение";
+            case "Cold":         return "Переохлаждение";
+            case "Warm":         return "Тёплая";
+            case "Cool":         return "Прохладная";
+            default:             return h;
+        }
+    }
+
+    private static String formatUfsLife(int code) {
+        if (code <= 0) return "н/д";
+        if (code >= 1 && code <= 10) {
+            int lo = (code - 1) * 10;
+            return lo + "-" + (lo + 10) + "%";
+        }
+        return ">100%";
+    }
+
+    private static String formatUfsEol(int eol) {
+        switch (eol) {
+            case 1:  return "Норма (<80% резерва)";
+            case 2:  return "Внимание (80% резерва)";
+            case 3:  return "Критический (>90%)";
+            default: return "Недоступно";
         }
     }
 

@@ -1,8 +1,8 @@
 ### AnyKernel3 Ramdisk Mod Script
-## NabuSuper v2.0 (4.14.180-NabuSuper-v2.0-HOS3) for Xiaomi Pad 5 (nabu) HyperOS 3 / Android 16
+## NabuSuper v3.0 (4.14.180-NabuSuper-v3.0-HOS3) for Xiaomi Pad 5 (nabu) HyperOS 3 / Android 16
 
 properties() { '
-kernel.string=NabuSuper v2.0 HOS3 4.14.180 (Auto Game Mode 4-7 + 692MHz GPU + DDR/L3/UFS Floors + ZSTD + BBR + KCAL + BakaSU 35262 UAPI5)
+kernel.string=NabuSuper v3.0 HOS3 4.14.180 (4-State Adaptive Power: Deep Sleep + Eco Normal + 4K Video Core Sleep + Strict Game Mode 4-7 + 692MHz + BakaSU 35262 UAPI5)
 do.devicecheck=1
 do.modules=0
 do.systemless=1
@@ -79,5 +79,5 @@ EOF_HOOK
 }
 
 ui_print " ";
-install_bundled_apk "$AKHOME/apk/NabuSuperControl-v2.0.apk" "NabuSuperControl-v2.0.apk" "NabuSuper Control v2.0";
+install_bundled_apk "$AKHOME/apk/NabuSuperControl-v3.0.apk" "NabuSuperControl-v3.0.apk" "NabuSuper Control v3.0";
 install_bundled_apk "$AKHOME/apk/KernelSU_v3.3.1_32680-release.apk" "KernelSU_v3.3.1_32680-release.apk" "KernelSU Official v3.3.1 (UAPI 5)";

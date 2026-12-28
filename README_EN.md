@@ -1,10 +1,8 @@
-# NabuSuper Kernel v2.0 + NabuSuper Control (Xiaomi Pad 5 / `nabu`)
+# NabuSuper Kernel v3.0 + NabuSuper Control (Xiaomi Pad 5 / `nabu`)
 
 > **Language / Язык:** [Русский (README.md)](README.md) | **English**
 
-Self-contained high-performance universal kernel suite for **Xiaomi Pad 5 (`nabu`, SM8150-AC / Snapdragon 860 / Adreno 640)** supporting both **HyperOS 3 / MIUI (Android 13-16)** and **Modern AOSP / LineageOS / crDroid (Android 14-17)** in a single auto-detecting AnyKernel3 package. Each AnyKernel3 zip bundles and auto-installs **NabuSuper Control v2.0** plus the matching **KernelSU Manager** (**KernelSU Official v3.3.1 (UAPI 5)** for HyperOS 3 and **KernelSU-Next v3.4.2** for AOSP).
-
-All hardware overclocks, bus/memory floors, scheduler tuning, and the Auto Game Mode engine are compiled natively directly into both kernels (`drivers/misc/nabu_super_tune.c` + 14 kernel subsystem patches). Zero external performance modules are required.
+Self-contained **4-state adaptive power & performance universal kernel suite** for **Xiaomi Pad 5 (`nabu`, SM8150-AC / Snapdragon 860 / Adreno 640)** supporting both **HyperOS 3 / MIUI (Android 13-16)** and **Modern AOSP / LineageOS / crDroid (Android 14-17)** in a single auto-detecting AnyKernel3 package. Bundles **NabuSuper Control v3.0** and matching **KernelSU Manager** (`KernelSU Official v3.3.1 (UAPI 5)` for HyperOS 3, `KernelSU-Next v3.4.2` for AOSP).
 
 ---
 
@@ -12,23 +10,20 @@ All hardware overclocks, bus/memory floors, scheduler tuning, and the Auto Game 
 
 - **GPU Userspace Drivers (OpenGL ES 3.2 V@0819 + OpenCL 3.0 + Turnip V32 Vulkan 1.3/1.4):** [Tsifrokayf/nabu-adreno640-drivers](https://github.com/Tsifrokayf/nabu-adreno640-drivers)
 - **Hi-Res Audio (32-bit/384kHz Direct & LDAC 990kbps / aptX Adaptive):** [Tsifrokayf/nabu-hires-audio](https://github.com/Tsifrokayf/nabu-hires-audio)
-- **Legacy Userspace Optimizer (superseded by NabuSuper v2.0 built-in kernel engine):** [Tsifrokayf/nabu-hardware-oc-optimizer](https://github.com/Tsifrokayf/nabu-hardware-oc-optimizer)
+- **Legacy Userspace Optimizer (superseded by NabuSuper v3.0 built-in kernel engine):** [Tsifrokayf/nabu-hardware-oc-optimizer](https://github.com/Tsifrokayf/nabu-hardware-oc-optimizer)
 
 ---
 
-## Key Built-in Features (`v2.0`)
+## 4-State Built-in Adaptive Engine (`v3.0`, `/sys/kernel/nabu_super/*`)
 
-- **Built-in Auto Game Mode (`/sys/kernel/nabu_super/*`):**
-  - Zero-drain screen-off sleep (`msm_drm_register_client`).
-  - Auto-detects Unity, IL2CPP, Unreal, Godot, SDL2, DXVK, Box64/Winlator, Cocos games + custom packages in `game_list`.
-  - Unisolates `CPU 6-7` via `core_ctl_set_boost(true)` during gameplay, pins main thread (`UnityMain`) strictly to **Prime `CPU 7` (2.96 GHz)**, GFX worker to **Big `CPU 6` (2.42 GHz)**, remaining workers to **Big `CPU 4-5`**, and exiles non-game user apps to **E-cores `CPU 0-2`**.
-  - Compresses idle background apps (`oom_score_adj >= 200`) into **ZSTD ZRAM** (`nabu_reclaim_task_anon`) on game start and locks `DDR/GPUBW 7980 MB/s` with a configurable `48 °C` board thermal guard.
-  - Restores idle clocks, `6881 MB/s` DDR floor, and full cpusets automatically on exit or screen off.
-- **Built-in Hardware Overclock & Floors:** Adreno 640 `692 MHz` OC + `150 MHz` idle OPP injector, `adrenoboost=2`, `force_no_nap=1`, `bus_split=0`, `idle_timer=150 ms`, anti-ping-pong `schedutil`, UFS `300 MHz` lock (WriteBooster SLC flush preserved), ZSTD ZRAM (`4.78-4.86:1`), `fq_codel + BBR`, KCAL v4, tablet debloat.
+- **`SLEEP` (Screen-Off Deep Hibernation):** sleeps all heavy Big + Prime cores (`CPU 4-7`), drops all DDR/GPUBW/LLCC/L3 bus floors to `0`, enables GPU nap (`257 MHz`), caps E-cores at `1.11 GHz`, and stops polling (`0` wakeups).
+- **`NORMAL` + `NORMAL_BOOST` (Eco Everyday + Load-Aware On-Demand Boost):** parks `CPU 6-7` and idle `CPU 4-5` (`1.61 GHz` light cap), lets E-cores drop to `300 MHz`, `DDR/LLCC/L3 = Auto (0)`, `AdrenoBoost = 0`, GPU nap ON (`150 MHz` idle); automatically wakes `CPU 4-7` up to `2.42/2.96 GHz` + `692 MHz GPU` only when real `CPU >= 65%` or `GPU >= 55%`, then smoothly sleeps cores back after calm.
+- **`VIDEO` (4K60 HDR Hardware Eco per `video_list`):** auto-activates for checked video/browser apps (`Yandex Browser`, `YouTube`, `ReVanced`, `VLC`, `MX Player`, `AniLabX`, etc.), sleeping all heavy `CPU 4-7` cores (with smart 1-Big-core assist if E-cores hit >= 88% on heavy web pages), decoding 4K60 HDR on Qualcomm Venus VPU (`VP9 4K139`, `HEVC 4K10 HDR`, `H.264 4K120`) with `DDR = 0`, `AdrenoBoost = 0`, and `GPU <= 345/257 MHz`.
+- **`GAME` (Strict Checked-Only Game Mode per `game_list`):** activates strictly for checked apps in the `Games` tab by default (`auto_detect_engines = 0`), waking `CPU 4-7`, pinning `TOP_TID -> CPU 7 (2.96 GHz)`, `GFX_TID -> CPU 6 (2.42 GHz)`, workers `-> CPU 4-5`, exiling background `-> CPU 0-2`, ZSTD background reclaim, and engaging `DDR/GPUBW 7980`, `LLCC 9155`, `L3 902/1075`, `GPU 692 MHz (no_nap)`, `AdrenoBoost 2` with `48 °C` thermal guard.
 - **Root & SUSFS (3D/Turnip-safe):**
-  - **HyperOS 3 (`4.14.180`):** built-in **BakaSU (`35262 / UAPI 5`) + SUSFS v2.3.0** (`umount_modules = false`), fully compatible with official **KernelSU v3.3.1 (`32680-5`)** and `ksud 3.3.1` (stay on v3.3.1; do not upgrade manager to v3.3.2 UAPI 7).
+  - **HyperOS 3 (`4.14.180`):** built-in **BakaSU (`35262 / UAPI 5`) + SUSFS v2.3.0** (`umount_modules = false`), fully compatible with official **KernelSU v3.3.1 (`32680-5`)** (do not upgrade manager to v3.3.2 UAPI 7).
   - **AOSP (`4.14.357`):** built-in **KernelSU-Next v3.3.0 (`33476`) + SUSFS v2.3.0** with `/vendor/lib*` 3D guard, compatible with **KernelSU-Next v3.4.2**.
-- **Bundled `NabuSuperControl-v2.0.apk` (`65 KB`):** 5-tab adaptive tablet/portrait UI (`Overview`, `Games`, `Game Mode`, `Video 4K Eco`, `Display & Power`), live telemetry & wattmeter, searchable installed apps list to add/toggle any game, kernel tuning controls, **Video 4K Eco mode** (Qualcomm Venus VPU 4K60 HDR, 60/Adaptive/120 Hz refresh switch, eco CPU/GPU/DDR caps, HWC cinema/night video color presets, and one-tap 7-flag 4K HW Eco browser optimizer for Yandex Browser / Chrome / Brave / Kiwi / Vivaldi), live **hardware HWC/DSPP PCC 4x4 color calibration** (`SurfaceFlinger 1015`), AC charging bypass (`input_suspend`), and boot-apply.
+- **Bundled `NabuSuperControl-v3.0.apk`:** 5-tab adaptive UI (`Overview`, `Games`, `Game Mode`, `Video 4K Eco`, `Display & Power`), per-app selectors for BOTH `game_list` and `video_list`, live active Big/Prime core counter, **Battery Health** card (actual vs design mAh, BMS SOH%, cycles, internal resistance mOhm, live charger input W), **Memory & UFS 3.1 Storage Health** card (SLC/TLC wear & Pre-EOL with HOS3 `ufshcd` health descriptor fix, F2FS lifetime writes, I/O errors, RAM/ZRAM), **Live Charger Wattmeter & Charge/Discharge Analyzer** (USB-C input W across USB-PD PPS / Mi Turbo 33W 2:1 Charge Pump, net battery W, system draw, %/h, ETA, session min/avg/peak, SMB5 thermal throttle, and 1-tap optimization advice), guided **Battery Calibration Mode** (`qpnp-fg-gen4` BMS 3-stage cycle + `batterystats --reset`), 60/Adaptive/120 Hz refresh switch, 1-tap 7-flag Chromium 4K HW Eco browser optimizer, live HWC/DSPP PCC 4x4 color calibration (`SurfaceFlinger 1015`), AC charging bypass (`input_suspend`), and boot-apply.
 
 ---
 
@@ -49,7 +44,7 @@ All hardware overclocks, bus/memory floors, scheduler tuning, and the Auto Game 
 
 ## Installation
 
-1. Flash `NabuSuper-Universal-v2.0-AnyKernel3.zip` in **Horizon Kernel Flasher**, **Franco Kernel Manager**, **TWRP**, or **OrangeFox** (auto-selects HOS3 vs AOSP and installs both **NabuSuper Control v2.0** and the matching **KernelSU Manager**).
+1. Flash `NabuSuper-Universal-v3.0-AnyKernel3.zip` in **Horizon Kernel Flasher**, **Franco Kernel Manager**, **TWRP**, or **OrangeFox** (auto-selects HOS3 vs AOSP and installs both **NabuSuper Control v3.0** and the matching **KernelSU Manager**).
 2. Reboot and grant root access to **NabuSuper** inside **KernelSU** -> **Superuser** (1 toggle).
 3. *(Optional)* Disable legacy `nabu_perf_optimizer` modules.
 

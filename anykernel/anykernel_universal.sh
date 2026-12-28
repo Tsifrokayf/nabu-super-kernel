@@ -1,9 +1,9 @@
 ### AnyKernel3 Ramdisk Mod Script
-## NabuSuper Universal v2.0 Super-Kernel for Xiaomi Pad 5 (nabu)
-## Auto-detects HyperOS 3 / MIUI (4.14.180-NabuSuper-v2.0-HOS3) vs Modern AOSP 14-17 (4.14.357-NabuSuper-v2.0-AOSP)
+## NabuSuper Universal v3.0 Super-Kernel for Xiaomi Pad 5 (nabu)
+## Auto-detects HyperOS 3 / MIUI (4.14.180-NabuSuper-v3.0-HOS3) vs Modern AOSP 14-17 (4.14.357-NabuSuper-v3.0-AOSP)
 
 properties() { '
-kernel.string=NabuSuper Universal v2.0 (Auto Game Mode 4-7 + 692MHz + BakaSU 35262 UAPI5 / KSU-Next + Bundled KernelSU & Control APK)
+kernel.string=NabuSuper Universal v3.0 (4-State Adaptive Power + 692MHz + BakaSU 35262 UAPI5 / KSU-Next + Bundled KernelSU & Control v3.0)
 do.devicecheck=1
 do.modules=0
 do.systemless=1
@@ -64,13 +64,13 @@ rm -f "$AKHOME/Image" "$AKHOME/Image.gz";
 if [ "$TARGET" = "hos3" ]; then
   ui_print " ";
   ui_print "- Detected: HyperOS / MIUI ($REASON)";
-  ui_print "- Selecting: 4.14.180-NabuSuper-v2.0-HOS3 (BakaSU 35262 UAPI5 + Auto Game Mode 4-7)";
+  ui_print "- Selecting: 4.14.180-NabuSuper-v3.0-HOS3 (4-State Adaptive Power + BakaSU 35262 UAPI5)";
   cp -f "$AKHOME/kernels/Image-hos3" "$AKHOME/Image";
   NO_MAGISK_CHECK=1;
 else
   ui_print " ";
   ui_print "- Detected: Modern AOSP ($REASON)";
-  ui_print "- Selecting: 4.14.357-NabuSuper-v2.0-AOSP (KSU-Next v3.3.0 + Auto Game Mode 4-7)";
+  ui_print "- Selecting: 4.14.357-NabuSuper-v3.0-AOSP (4-State Adaptive Power + KSU-Next v3.3.0)";
   cp -f "$AKHOME/kernels/Image-aosp.gz" "$AKHOME/Image.gz";
 fi;
 
@@ -126,7 +126,7 @@ EOF_HOOK
 }
 
 ui_print " ";
-install_bundled_apk "$AKHOME/apk/NabuSuperControl-v2.0.apk" "NabuSuperControl-v2.0.apk" "NabuSuper Control v2.0";
+install_bundled_apk "$AKHOME/apk/NabuSuperControl-v3.0.apk" "NabuSuperControl-v3.0.apk" "NabuSuper Control v3.0";
 if [ "$TARGET" = "hos3" ]; then
   install_bundled_apk "$AKHOME/apk/KernelSU_v3.3.1_32680-release.apk" "KernelSU_v3.3.1_32680-release.apk" "KernelSU Official v3.3.1 (UAPI 5)";
 else

@@ -6,7 +6,7 @@ SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 BT="$SDK/build-tools/35.0.0"
 PLATFORM="$SDK/platforms/android-35/android.jar"
 BUILD="$APP_DIR/build"
-OUT_APK="${1:-$APP_DIR/../releases/NabuSuperControl-v2.0.apk}"
+OUT_APK="${1:-$APP_DIR/../releases/NabuSuperControl-v3.0.apk}"
 KEYSTORE="$APP_DIR/nabusuper-release.jks"
 
 rm -rf "$BUILD"

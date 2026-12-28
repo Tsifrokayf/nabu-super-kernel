@@ -35,6 +35,10 @@ public final class KernelBridge {
     public static final String KEY_MAX_TEMP_C      = "gm_max_temp_c";
     public static final String KEY_ADRENOBOOST     = "adrenoboost";
     public static final String KEY_GAME_LIST       = "gm_game_list";
+    public static final String KEY_VIDEO_LIST      = "gm_video_list";
+    public static final String KEY_AUTO_ENGINES    = "gm_auto_detect_engines";
+    public static final String KEY_ADAPTIVE_BOOST  = "gm_adaptive_boost";
+    public static final String KEY_DEEP_SLEEP      = "gm_deep_sleep";
     public static final String KEY_KCAL_R          = "kcal_r";
     public static final String KEY_KCAL_G          = "kcal_g";
     public static final String KEY_KCAL_B          = "kcal_b";
@@ -48,9 +52,19 @@ public final class KernelBridge {
     public static final String KEY_PRE_VIDEO_DDR   = "pre_video_ddr";
     public static final String KEY_PRE_VIDEO_AB    = "pre_video_ab";
     public static final String KEY_PRE_VIDEO_HZ    = "pre_video_hz";
+    public static final String KEY_V3_MIGRATED     = "v3_migrated";
+    public static final String KEY_CAL_ACTIVE      = "bat_cal_active";
+    public static final String KEY_CAL_STAGE       = "bat_cal_stage";
+    public static final String KEY_CAL_BASE_FULL   = "bat_cal_base_full";
+    public static final String KEY_CAL_BASE_SOH    = "bat_cal_base_soh";
+    public static final String KEY_CAL_START_MS    = "bat_cal_start_ms";
 
     public static final String DEFAULT_GAMES =
             "org.fouc.pcport,com.tinybuild.restory,com.tellusim.GravityMark";
+    public static final String DEFAULT_VIDEOS =
+            "com.yandex.browser.alpha,com.yandex.browser,com.google.android.youtube," +
+            "app.revanced.android.youtube,org.videolan.vlc,com.mxtech.videoplayer.ad," +
+            "xyz.anilabx.app,ru.kinopoisk";
 
     /** Verified Chromium 4K hardware-decode + zero-copy + 60Hz main-frame eco flags. */
     public static final String[] BROWSER_4K_ECO_FLAGS = {
@@ -77,11 +91,12 @@ public final class KernelBridge {
     public static final class Snapshot {
         public boolean hasRoot;
         public boolean hasV2Kernel;
+        public boolean hasV3Kernel;
         public String kernelRelease = "";
         public String engineVersion = "";
 
         // /sys/kernel/nabu_super/status
-        public String state = "IDLE";
+        public String state = "NORMAL";
         public String activePkg = "none";
         public int activePid = 0;
         public int topTid = 0;
@@ -89,16 +104,27 @@ public final class KernelBridge {
         public boolean boostActive = false;
         public int reclaimedProcs = 0;
         public int boardTempMc = 0;
+        public int cpuLoadPct = 0;
+        public int gpuLoadPct = 0;
+        public int activeBigCores = 0;
+        public int activePrimeCores = 0;
 
         // Tunables
         public boolean enabled = true;
+        public boolean autoDetectEngines = false;
         public boolean coreIsolation = true;
         public boolean topBoost = true;
         public boolean bgReclaim = true;
-        public int ddrFloor = 6881;
+        public boolean adaptiveBoost = true;
+        public boolean deepSleep = true;
+        public boolean videoForce = false;
+        public int videoProfile = 0;
+        public int ddrFloor = 0;
         public int maxBoardTempC = 48;
         public int adrenoBoost = 2;
+        public int liveAdrenoBoost = 0;
         public String gameListRaw = DEFAULT_GAMES;
+        public String videoListRaw = DEFAULT_VIDEOS;
 
         // Hardware telemetry
         public int cpu0MHz = 0;
@@ -124,10 +150,56 @@ public final class KernelBridge {
         public int batCurrentUa = 0;
         public int batVoltageUv = 0;
         public String batStatus = "";
+        public String batHealth = "";
+        public String batTech = "";
+        public int batChargeFullUah = 0;
+        public int batChargeDesignUah = 0;
+        public int batSohPct = 0;
+        public int batCycleCount = -1;
+        public int batResistanceUohm = 0;
+        public int batCapacityRaw = -1;
+        public int batVoltageOcvUv = 0;
+        public String batChargeType = "";
+        public int batCurrentAvgUa = 0;
+        public int batChargeCounterUah = 0;
+        public int batChargerTempDeciC = 0;
+        public int batChargeCtrlLimit = -1;
+        public int batChargeCtrlLimitMax = 0;
+        public int batConstChgCurrMaxUa = 0;
+        public int batTimeToFullSec = 0;
+        public int batTimeToEmptySec = 0;
+        public int usbOnline = 0;
+        public int usbVoltageUv = 0;
+        public int usbInputCurrNowUa = 0;
+        public int usbInputCurrSettledUa = 0;
+        public int usbCurrMaxUa = 0;
+        public int usbVoltMaxUv = 0;
+        public int usbPdActive = 0;
+        public int usbQuickChargeType = 0;
+        public String usbRealType = "";
+        public int cpChargingEnabled = 0;
+        public int cpBusVoltRaw = 0;
+        public int cpBusCurrRaw = 0;
+        public int cpDieTempRaw = 0;
+        public int screenBrightness = -1;
         public int inputSuspend = 0;
         public boolean hasKcal = false;
         public int kcalR = 256, kcalG = 256, kcalB = 256;
         public int kcalSat = 255, kcalCont = 255, kcalVal = 255;
+
+        // Memory & UFS Storage Health
+        public long swapTotalKb = 0;
+        public long swapFreeKb = 0;
+        public String ufsVendor = "";
+        public String ufsModel = "";
+        public String ufsRev = "";
+        public int ufsLifeA = -1;
+        public int ufsLifeB = -1;
+        public int ufsEol = -1;
+        public int ufsIoErr = -1;
+        public long storageTotalKb = 0;
+        public long storageAvailKb = 0;
+        public long f2fsLifetimeWriteKb = -1;
 
         // Video & Browser 4K Eco telemetry
         public int cpu4ScaleMaxMHz = 2419;
@@ -215,6 +287,18 @@ public final class KernelBridge {
                 "  echo T_DDR=$(cat /sys/kernel/nabu_super/ddr_floor 2>/dev/null)\n" +
                 "  echo T_TMP=$(cat /sys/kernel/nabu_super/max_board_temp_mc 2>/dev/null)\n" +
                 "  echo T_GL=$(cat /sys/kernel/nabu_super/game_list 2>/dev/null)\n" +
+                "  if [ -f /sys/kernel/nabu_super/video_list ]; then\n" +
+                "    echo HAS_V3=1\n" +
+                "    echo T_VL=$(cat /sys/kernel/nabu_super/video_list 2>/dev/null)\n" +
+                "    echo T_AENG=$(cat /sys/kernel/nabu_super/auto_detect_engines 2>/dev/null)\n" +
+                "    echo T_ADAPT=$(cat /sys/kernel/nabu_super/adaptive_boost 2>/dev/null)\n" +
+                "    echo T_DSLP=$(cat /sys/kernel/nabu_super/deep_sleep 2>/dev/null)\n" +
+                "    echo T_VFRC=$(cat /sys/kernel/nabu_super/video_force 2>/dev/null)\n" +
+                "    echo T_VPRF=$(cat /sys/kernel/nabu_super/video_profile 2>/dev/null)\n" +
+                "    echo T_GAB=$(cat /sys/kernel/nabu_super/game_adrenoboost 2>/dev/null)\n" +
+                "  else\n" +
+                "    echo HAS_V3=0\n" +
+                "  fi\n" +
                 "else\n" +
                 "  echo HAS_V2=0\n" +
                 "fi\n" +
@@ -236,12 +320,66 @@ public final class KernelBridge {
                 "echo \"ZSTAT=$(cat /sys/block/zram0/mm_stat 2>/dev/null)\"\n" +
                 "echo MEMT=$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
                 "echo MEMA=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
+                "echo SWAPT=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
+                "echo SWAPF=$(awk '/^SwapFree:/{print $2}' /proc/meminfo 2>/dev/null)\n" +
                 "echo BATLVL=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)\n" +
                 "echo BATTMP=$(cat /sys/class/power_supply/battery/temp 2>/dev/null)\n" +
                 "echo BATCUR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)\n" +
                 "echo BATVLT=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)\n" +
                 "echo BATST=$(cat /sys/class/power_supply/battery/status 2>/dev/null)\n" +
+                "echo BATHLT=$(cat /sys/class/power_supply/battery/health 2>/dev/null)\n" +
+                "echo BATTECH=$(cat /sys/class/power_supply/battery/technology 2>/dev/null)\n" +
+                "BFULL=$(cat /sys/class/power_supply/battery/charge_full 2>/dev/null); [ -z \"$BFULL\" ] && BFULL=$(cat /sys/class/power_supply/bms/charge_full 2>/dev/null)\n" +
+                "BDES=$(cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null); [ -z \"$BDES\" ] && BDES=$(cat /sys/class/power_supply/bms/charge_full_design 2>/dev/null)\n" +
+                "BCYC=$(cat /sys/class/power_supply/battery/cycle_count 2>/dev/null); [ -z \"$BCYC\" ] && BCYC=$(cat /sys/class/power_supply/bms/cycle_count 2>/dev/null)\n" +
+                "echo BATFULL=$BFULL\n" +
+                "echo BATDES=$BDES\n" +
+                "echo BATCYC=$BCYC\n" +
+                "echo BATSOH=$(cat /sys/class/power_supply/bms/soh 2>/dev/null)\n" +
+                "echo BATRES=$(cat /sys/class/power_supply/bms/resistance 2>/dev/null)\n" +
+                "echo BATRAW=$(cat /sys/class/power_supply/bms/capacity_raw 2>/dev/null)\n" +
+                "echo BATOCV=$(cat /sys/class/power_supply/bms/voltage_ocv 2>/dev/null)\n" +
+                "echo BATCHGT=$(cat /sys/class/power_supply/battery/charge_type 2>/dev/null)\n" +
+                "echo BATCAVG=$(cat /sys/class/power_supply/bms/current_avg 2>/dev/null)\n" +
+                "echo BATCCNT=$(cat /sys/class/power_supply/battery/charge_counter 2>/dev/null)\n" +
+                "echo CHGTMP=$(cat /sys/class/power_supply/battery/charger_temp 2>/dev/null)\n" +
+                "echo CHGLIM=$(cat /sys/class/power_supply/battery/charge_control_limit 2>/dev/null)\n" +
+                "echo CHGLMAX=$(cat /sys/class/power_supply/battery/charge_control_limit_max 2>/dev/null)\n" +
+                "echo CHGIMAX=$(cat /sys/class/power_supply/battery/constant_charge_current_max 2>/dev/null)\n" +
+                "echo TTFNOW=$(cat /sys/class/power_supply/bms/time_to_full_now 2>/dev/null)\n" +
+                "echo TTEAVG=$(cat /sys/class/power_supply/bms/time_to_empty_avg 2>/dev/null)\n" +
+                "echo USBON=$(cat /sys/class/power_supply/usb/online 2>/dev/null)\n" +
+                "echo USBV=$(cat /sys/class/power_supply/usb/voltage_now 2>/dev/null)\n" +
+                "echo USBIN=$(cat /sys/class/power_supply/usb/input_current_now 2>/dev/null)\n" +
+                "echo USBISET=$(cat /sys/class/power_supply/usb/input_current_settled 2>/dev/null)\n" +
+                "UCM=$(cat /sys/class/power_supply/usb/pd_current_max 2>/dev/null); [ -z \"$UCM\" ] || [ \"$UCM\" -le 0 ] 2>/dev/null && UCM=$(cat /sys/class/power_supply/usb/current_max 2>/dev/null)\n" +
+                "UVM=$(cat /sys/class/power_supply/usb/pd_voltage_max 2>/dev/null); [ -z \"$UVM\" ] || [ \"$UVM\" -le 0 ] 2>/dev/null && UVM=$(cat /sys/class/power_supply/usb/voltage_max 2>/dev/null)\n" +
+                "echo USBCMAX=$UCM\n" +
+                "echo USBVMAX=$UVM\n" +
+                "echo USBPD=$(cat /sys/class/power_supply/usb/pd_active 2>/dev/null)\n" +
+                "echo USBQC=$(cat /sys/class/power_supply/usb/quick_charge_type 2>/dev/null)\n" +
+                "echo USBRTYPE=$(cat /sys/class/power_supply/usb/real_type 2>/dev/null)\n" +
+                "if [ -d /sys/class/power_supply/bq2597x-standalone ]; then\n" +
+                "  echo CPEN=$(cat /sys/class/power_supply/bq2597x-standalone/charging_enabled 2>/dev/null)\n" +
+                "  echo CPBV=$(cat /sys/class/power_supply/bq2597x-standalone/ti_bus_voltage 2>/dev/null)\n" +
+                "  echo CPBC=$(cat /sys/class/power_supply/bq2597x-standalone/ti_bus_current 2>/dev/null)\n" +
+                "  echo CPDT=$(cat /sys/class/power_supply/bq2597x-standalone/ti_die_temperature 2>/dev/null)\n" +
+                "fi\n" +
+                "echo SCRBR=$(settings get system screen_brightness 2>/dev/null)\n" +
                 "echo INPSUSP=$(cat /sys/class/power_supply/battery/input_suspend 2>/dev/null)\n" +
+                "echo \"UFSVEND=$(cat /sys/block/sda/device/vendor 2>/dev/null | tr -d '\\n')\"\n" +
+                "echo \"UFSMOD=$(cat /sys/block/sda/device/model 2>/dev/null | tr -d '\\n')\"\n" +
+                "echo \"UFSREV=$(cat /sys/block/sda/device/rev 2>/dev/null | tr -d '\\n')\"\n" +
+                "echo UFSERR=$(cat /sys/block/sda/device/ioerr_cnt 2>/dev/null)\n" +
+                "UFS_HD=/sys/devices/platform/soc/1d84000.ufshc/health_descriptor\n" +
+                "if [ -d \"$UFS_HD\" ]; then\n" +
+                "  echo UFSLIFA=$(cat \"$UFS_HD/life_time_estimation_a\" 2>/dev/null)\n" +
+                "  echo UFSLIFB=$(cat \"$UFS_HD/life_time_estimation_b\" 2>/dev/null)\n" +
+                "  echo UFSEOL=$(cat \"$UFS_HD/eol_info\" 2>/dev/null)\n" +
+                "fi\n" +
+                "echo \"DFDATA=$(df -k /data 2>/dev/null | tail -n 1)\"\n" +
+                "F2WR=$(cat /sys/fs/f2fs/dm-*/lifetime_write_kbytes /sys/fs/f2fs/sda*/lifetime_write_kbytes 2>/dev/null | head -n 1)\n" +
+                "echo F2FSWR=$F2WR\n" +
                 "echo MINHZ=$(settings get system min_refresh_rate 2>/dev/null)\n" +
                 "echo PEAKHZ=$(settings get system peak_refresh_rate 2>/dev/null)\n" +
                 "BPATH=\"\"\n" +
@@ -296,6 +434,7 @@ public final class KernelBridge {
             switch (k) {
                 case "KREL":      s.kernelRelease = v; break;
                 case "HAS_V2":    s.hasV2Kernel = "1".equals(v); break;
+                case "HAS_V3":    s.hasV3Kernel = "1".equals(v); break;
                 case "ENGVER":    s.engineVersion = v; break;
                 case "STATE":     s.state = v; break;
                 case "PKG":       s.activePkg = v; break;
@@ -305,13 +444,24 @@ public final class KernelBridge {
                 case "BOOST":     s.boostActive = "1".equals(v); break;
                 case "RECLAIMED": s.reclaimedProcs = parseInt(v, 0); break;
                 case "BOARD_MC":  s.boardTempMc = parseInt(v, 0); break;
+                case "CPU_LOAD":  s.cpuLoadPct = parseInt(v, 0); break;
+                case "GPU_LOAD":  s.gpuLoadPct = parseInt(v, 0); break;
+                case "ACTIVE_BIG":   s.activeBigCores = parseInt(v, 0); break;
+                case "ACTIVE_PRIME": s.activePrimeCores = parseInt(v, 0); break;
                 case "T_EN":      s.enabled = "1".equals(v); break;
                 case "T_ISO":     s.coreIsolation = "1".equals(v); break;
                 case "T_BST":     s.topBoost = "1".equals(v); break;
                 case "T_REC":     s.bgReclaim = "1".equals(v); break;
-                case "T_DDR":     s.ddrFloor = parseInt(v, 6881); break;
+                case "T_AENG":    s.autoDetectEngines = "1".equals(v); break;
+                case "T_ADAPT":   s.adaptiveBoost = "1".equals(v); break;
+                case "T_DSLP":    s.deepSleep = "1".equals(v); break;
+                case "T_VFRC":    s.videoForce = "1".equals(v); break;
+                case "T_VPRF":    s.videoProfile = parseInt(v, 0); break;
+                case "T_GAB":     s.adrenoBoost = parseInt(v, 2); break;
+                case "T_DDR":     s.ddrFloor = parseInt(v, 0); break;
                 case "T_TMP":     s.maxBoardTempC = Math.max(38, Math.min(56, parseInt(v, 48000) / 1000)); break;
                 case "T_GL":      s.gameListRaw = v; break;
+                case "T_VL":      s.videoListRaw = v; break;
                 case "CPU0":      s.cpu0MHz = parseInt(v, 0) / 1000; break;
                 case "CPU4":      s.cpu4MHz = parseInt(v, 0) / 1000; break;
                 case "CPU7":      s.cpu7MHz = parseInt(v, 0) / 1000; break;
@@ -322,7 +472,10 @@ public final class KernelBridge {
                 case "CPU7SMAX":  if (parseInt(v, 0) > 0) s.cpu7ScaleMaxMHz = parseInt(v, 0) / 1000; break;
                 case "GPUCUR":    s.gpuCurMHz = (int) (parseLong(v, 0) / 1000000L); break;
                 case "GPUMAX":    s.gpuMaxMHz = (int) (parseLong(v, 0) / 1000000L); break;
-                case "ABST":      s.adrenoBoost = parseInt(v, 2); break;
+                case "ABST":
+                    s.liveAdrenoBoost = parseInt(v, 0);
+                    if (!s.hasV3Kernel) s.adrenoBoost = s.liveAdrenoBoost;
+                    break;
                 case "DDRCUR":    s.ddrCur = parseInt(v, 0); break;
                 case "GPUBW":     s.gpubwCur = parseInt(v, 0); break;
                 case "VENUSDDR":  s.venusDdrCur = parseInt(v, 0); break;
@@ -330,12 +483,55 @@ public final class KernelBridge {
                 case "ZSTAT":     parseZramStat(v, s); break;
                 case "MEMT":      s.memTotalKb = parseLong(v, 0); break;
                 case "MEMA":      s.memAvailKb = parseLong(v, 0); break;
+                case "SWAPT":     s.swapTotalKb = parseLong(v, 0); break;
+                case "SWAPF":     s.swapFreeKb = parseLong(v, 0); break;
                 case "BATLVL":    s.batLevel = parseInt(v, 0); break;
                 case "BATTMP":    s.batTempDeciC = parseInt(v, 0); break;
                 case "BATCUR":    s.batCurrentUa = parseInt(v, 0); break;
                 case "BATVLT":    s.batVoltageUv = parseInt(v, 0); break;
                 case "BATST":     s.batStatus = v; break;
+                case "BATHLT":    s.batHealth = v; break;
+                case "BATTECH":   s.batTech = v; break;
+                case "BATFULL":   s.batChargeFullUah = parseInt(v, 0); break;
+                case "BATDES":    s.batChargeDesignUah = parseInt(v, 0); break;
+                case "BATCYC":    if (!v.isEmpty()) s.batCycleCount = parseInt(v, -1); break;
+                case "BATSOH":    s.batSohPct = parseInt(v, 0); break;
+                case "BATRES":    s.batResistanceUohm = parseInt(v, 0); break;
+                case "BATRAW":    if (!v.isEmpty()) s.batCapacityRaw = parseInt(v, -1); break;
+                case "BATOCV":    s.batVoltageOcvUv = parseInt(v, 0); break;
+                case "BATCHGT":   s.batChargeType = v; break;
+                case "BATCAVG":   s.batCurrentAvgUa = parseInt(v, 0); break;
+                case "BATCCNT":   s.batChargeCounterUah = parseInt(v, 0); break;
+                case "CHGTMP":    s.batChargerTempDeciC = parseInt(v, 0); break;
+                case "CHGLIM":    if (!v.isEmpty()) s.batChargeCtrlLimit = parseInt(v, -1); break;
+                case "CHGLMAX":   s.batChargeCtrlLimitMax = parseInt(v, 0); break;
+                case "CHGIMAX":   s.batConstChgCurrMaxUa = parseInt(v, 0); break;
+                case "TTFNOW":    s.batTimeToFullSec = parseInt(v, 0); break;
+                case "TTEAVG":    s.batTimeToEmptySec = parseInt(v, 0); break;
+                case "USBON":     s.usbOnline = parseInt(v, 0); break;
+                case "USBV":      s.usbVoltageUv = parseInt(v, 0); break;
+                case "USBIN":     s.usbInputCurrNowUa = parseInt(v, 0); break;
+                case "USBISET":   s.usbInputCurrSettledUa = parseInt(v, 0); break;
+                case "USBCMAX":   if (parseInt(v, 0) > 0) s.usbCurrMaxUa = parseInt(v, 0); break;
+                case "USBVMAX":   if (parseInt(v, 0) > 0) s.usbVoltMaxUv = parseInt(v, 0); break;
+                case "USBPD":     s.usbPdActive = parseInt(v, 0); break;
+                case "USBQC":     s.usbQuickChargeType = parseInt(v, 0); break;
+                case "USBRTYPE":  s.usbRealType = v; break;
+                case "CPEN":      s.cpChargingEnabled = parseInt(v, 0); break;
+                case "CPBV":      s.cpBusVoltRaw = parseInt(v, 0); break;
+                case "CPBC":      s.cpBusCurrRaw = parseInt(v, 0); break;
+                case "CPDT":      s.cpDieTempRaw = parseInt(v, 0); break;
+                case "SCRBR":     if (!v.isEmpty() && !"null".equalsIgnoreCase(v)) s.screenBrightness = parseInt(v, -1); break;
                 case "INPSUSP":   s.inputSuspend = parseInt(v, 0); break;
+                case "UFSVEND":   s.ufsVendor = v.trim(); break;
+                case "UFSMOD":    s.ufsModel = v.trim(); break;
+                case "UFSREV":    s.ufsRev = v.trim(); break;
+                case "UFSERR":    s.ufsIoErr = parseHexOrInt(v, -1); break;
+                case "UFSLIFA":   s.ufsLifeA = parseHexOrInt(v, -1); break;
+                case "UFSLIFB":   s.ufsLifeB = parseHexOrInt(v, -1); break;
+                case "UFSEOL":    s.ufsEol = parseHexOrInt(v, -1); break;
+                case "DFDATA":    parseDfLine(v, s); break;
+                case "F2FSWR":    if (!v.isEmpty()) s.f2fsLifetimeWriteKb = parseLong(v, -1); break;
                 case "MINHZ":     s.refreshMinHz = parseHz(v, 120); break;
                 case "PEAKHZ":    s.refreshPeakHz = parseHz(v, 120); break;
                 case "BRO_PKG":
@@ -352,10 +548,12 @@ public final class KernelBridge {
                 case "KV":        s.kcalVal = parseInt(v, s.kcalVal); break;
             }
         }
-        s.videoEcoActive = s.cpu7ScaleMaxMHz > 0 && s.cpu7ScaleMaxMHz <= 2100
-                && s.gpuMaxMHz > 0 && s.gpuMaxMHz <= 510 && s.ddrFloor == 0;
+        s.videoEcoActive = s.hasV3Kernel
+                ? ("VIDEO".equalsIgnoreCase(s.state) || s.videoForce)
+                : (s.cpu7ScaleMaxMHz > 0 && s.cpu7ScaleMaxMHz <= 2100
+                    && s.gpuMaxMHz > 0 && s.gpuMaxMHz <= 510 && s.ddrFloor == 0);
         if (!s.hasV2Kernel) {
-            s.errorMessage = "Узел /sys/kernel/nabu_super не найден. Прошейте ядро NabuSuper v2.0.";
+            s.errorMessage = "Узел /sys/kernel/nabu_super не найден. Прошейте ядро NabuSuper v3.0.";
         }
         return s;
     }
@@ -432,6 +630,16 @@ public final class KernelBridge {
         return parseInt(r.out.trim(), 0);
     }
 
+    /** Cleanly resets Android batterystats and ensures normal charging (input_suspend=0). */
+    public static boolean resetBatteryStats(boolean ensureCharge) {
+        String cmd =
+                (ensureCharge
+                        ? "[ -f /sys/class/power_supply/battery/input_suspend ] && echo 0 > /sys/class/power_supply/battery/input_suspend 2>/dev/null || true\n"
+                        : "") +
+                "dumpsys batterystats --reset >/dev/null 2>&1\n";
+        return runSu(cmd).code == 0;
+    }
+
     /** mode: 0 = 60 Hz, 1 = Adaptive 60-120 Hz, 2 = 120 Hz. */
     public static boolean setRefreshRateMode(int mode) {
         String minHz = (mode == 2) ? "120.0" : "60.0";
@@ -459,57 +667,31 @@ public final class KernelBridge {
      */
     public static boolean applyVideoEcoMode(Context ctx, boolean enable, int profileIdx, int hzMode) {
         SharedPreferences p = prefs(ctx);
-        if (enable) {
-            if (!p.getBoolean(KEY_VIDEO_ECO, false)) {
-                int curDdr = p.getInt(KEY_DDR_FLOOR, 6881);
-                int curAb = p.getInt(KEY_ADRENOBOOST, 2);
-                if (curDdr > 0) p.edit().putInt(KEY_PRE_VIDEO_DDR, curDdr).apply();
-                p.edit().putInt(KEY_PRE_VIDEO_AB, curAb).apply();
-            }
-            int cpu4Max, cpu7Max, gpuMax;
-            if (profileIdx == 1) {
-                cpu4Max = 1804800; cpu7Max = 2016000; gpuMax = 499200000;
-            } else if (profileIdx == 2) {
-                cpu4Max = 1171200; cpu7Max = 1286400; gpuMax = 257000000;
-            } else {
-                cpu4Max = 1497600; cpu7Max = 1612800; gpuMax = 345000000;
-            }
-            p.edit()
-                    .putBoolean(KEY_VIDEO_ECO, true)
-                    .putInt(KEY_VIDEO_PROFILE, profileIdx)
-                    .putInt(KEY_VIDEO_HZ_MODE, hzMode)
-                    .apply();
-            String cmd =
-                    "echo " + cpu4Max + " > /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq 2>/dev/null || true\n" +
-                    "echo " + cpu7Max + " > /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq 2>/dev/null || true\n" +
-                    "echo " + gpuMax + " > /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null || true\n" +
-                    "[ -f /sys/kernel/nabu_super/ddr_floor ] && echo 0 > /sys/kernel/nabu_super/ddr_floor 2>/dev/null || true\n" +
-                    "[ -f /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost ] && echo 0 > /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost 2>/dev/null || true\n" +
-                    "true\n";
-            boolean ok = runSu(cmd).code == 0;
-            boolean hzOk = setRefreshRateMode(hzMode);
-            return ok && hzOk;
-        } else {
-            int restoreDdr = p.getInt(KEY_PRE_VIDEO_DDR, p.getInt(KEY_DDR_FLOOR, 6881));
-            if (restoreDdr == 0) restoreDdr = 6881;
-            int restoreAb = p.getInt(KEY_PRE_VIDEO_AB, 2);
-            int restoreHz = p.getInt(KEY_PRE_VIDEO_HZ, 2);
-            p.edit()
-                    .putBoolean(KEY_VIDEO_ECO, false)
-                    .putInt(KEY_DDR_FLOOR, restoreDdr)
-                    .putInt(KEY_ADRENOBOOST, restoreAb)
-                    .apply();
-            String cmd =
-                    "C4=$(cat /sys/devices/system/cpu/cpufreq/policy4/cpuinfo_max_freq 2>/dev/null); [ -n \"$C4\" ] && echo \"$C4\" > /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq 2>/dev/null || true\n" +
-                    "C7=$(cat /sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq 2>/dev/null); [ -n \"$C7\" ] && echo \"$C7\" > /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq 2>/dev/null || true\n" +
-                    "echo 692000000 > /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null || true\n" +
-                    "[ -f /sys/kernel/nabu_super/ddr_floor ] && echo " + restoreDdr + " > /sys/kernel/nabu_super/ddr_floor 2>/dev/null || true\n" +
-                    "[ -f /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost ] && echo " + restoreAb + " > /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost 2>/dev/null || true\n" +
-                    "true\n";
-            boolean ok = runSu(cmd).code == 0;
-            boolean hzOk = setRefreshRateMode(restoreHz);
-            return ok && hzOk;
-        }
+        p.edit()
+                .putBoolean(KEY_VIDEO_ECO, enable)
+                .putInt(KEY_VIDEO_PROFILE, profileIdx)
+                .putInt(KEY_VIDEO_HZ_MODE, hzMode)
+                .apply();
+        int restoreHz = p.getInt(KEY_PRE_VIDEO_HZ, 1);
+        String cmd =
+                "if [ -f /sys/kernel/nabu_super/video_force ]; then\n" +
+                "  echo " + profileIdx + " > /sys/kernel/nabu_super/video_profile\n" +
+                "  echo " + (enable ? 1 : 0) + " > /sys/kernel/nabu_super/video_force\n" +
+                "else\n" +
+                (enable
+                    ? ("  echo " + (profileIdx == 1 ? 1804800 : (profileIdx == 2 ? 1171200 : 1497600)) + " > /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq 2>/dev/null || true\n" +
+                       "  echo " + (profileIdx == 1 ? 2016000 : (profileIdx == 2 ? 1286400 : 1612800)) + " > /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq 2>/dev/null || true\n" +
+                       "  echo " + (profileIdx == 1 ? 499200000 : (profileIdx == 2 ? 257000000 : 345000000)) + " > /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null || true\n" +
+                       "  [ -f /sys/kernel/nabu_super/ddr_floor ] && echo 0 > /sys/kernel/nabu_super/ddr_floor 2>/dev/null || true\n" +
+                       "  [ -f /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost ] && echo 0 > /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost 2>/dev/null || true\n")
+                    : ("  C4=$(cat /sys/devices/system/cpu/cpufreq/policy4/cpuinfo_max_freq 2>/dev/null); [ -n \"$C4\" ] && echo \"$C4\" > /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq 2>/dev/null || true\n" +
+                       "  C7=$(cat /sys/devices/system/cpu/cpufreq/policy7/cpuinfo_max_freq 2>/dev/null); [ -n \"$C7\" ] && echo \"$C7\" > /sys/devices/system/cpu/cpufreq/policy7/scaling_max_freq 2>/dev/null || true\n" +
+                       "  echo 692000000 > /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null || true\n")) +
+                "fi\n" +
+                "true\n";
+        boolean ok = runSu(cmd).code == 0;
+        boolean hzOk = setRefreshRateMode(enable ? hzMode : restoreHz);
+        return ok && hzOk;
     }
 
     /** Safely patches Chromium Local State enabled_labs_experiments for 4K HW Eco playback. */
@@ -635,21 +817,42 @@ public final class KernelBridge {
 
     public static void saveConfigIfUninitialized(Context ctx, Snapshot s) {
         SharedPreferences p = prefs(ctx);
+        if (s.hasV3Kernel && !p.getBoolean(KEY_V3_MIGRATED, false)) {
+            SharedPreferences.Editor ed = p.edit()
+                    .putBoolean(KEY_V3_MIGRATED, true)
+                    .putInt(KEY_DDR_FLOOR, 0)
+                    .putBoolean(KEY_AUTO_ENGINES, s.autoDetectEngines)
+                    .putBoolean(KEY_ADAPTIVE_BOOST, s.adaptiveBoost)
+                    .putBoolean(KEY_DEEP_SLEEP, s.deepSleep);
+            if (!p.contains(KEY_VIDEO_LIST) && s.videoListRaw != null && !s.videoListRaw.isEmpty()) {
+                ed.putString(KEY_VIDEO_LIST, s.videoListRaw);
+            }
+            ed.apply();
+        }
         if (p.contains(KEY_DDR_FLOOR)) {
             if (!p.contains(KEY_GAME_LIST) && s.gameListRaw != null && !s.gameListRaw.isEmpty()) {
                 p.edit().putString(KEY_GAME_LIST, s.gameListRaw).apply();
             }
+            if (!p.contains(KEY_VIDEO_LIST) && s.videoListRaw != null && !s.videoListRaw.isEmpty()) {
+                p.edit().putString(KEY_VIDEO_LIST, s.videoListRaw).apply();
+            }
             return;
         }
         p.edit()
+                .putBoolean(KEY_V3_MIGRATED, s.hasV3Kernel)
                 .putBoolean(KEY_ENABLED, s.enabled)
+                .putBoolean(KEY_AUTO_ENGINES, s.autoDetectEngines)
                 .putBoolean(KEY_CORE_ISOLATION, s.coreIsolation)
                 .putBoolean(KEY_TOP_BOOST, s.topBoost)
                 .putBoolean(KEY_BG_RECLAIM, s.bgReclaim)
+                .putBoolean(KEY_ADAPTIVE_BOOST, s.adaptiveBoost)
+                .putBoolean(KEY_DEEP_SLEEP, s.deepSleep)
                 .putInt(KEY_DDR_FLOOR, s.ddrFloor)
                 .putInt(KEY_MAX_TEMP_C, s.maxBoardTempC)
                 .putInt(KEY_ADRENOBOOST, s.adrenoBoost)
                 .putString(KEY_GAME_LIST, s.gameListRaw)
+                .putString(KEY_VIDEO_LIST, s.videoListRaw)
+                .putInt(KEY_VIDEO_PROFILE, s.videoProfile)
                 .putInt(KEY_KCAL_R, s.kcalR)
                 .putInt(KEY_KCAL_G, s.kcalG)
                 .putInt(KEY_KCAL_B, s.kcalB)
@@ -664,13 +867,19 @@ public final class KernelBridge {
     public static boolean applySavedConfig(Context ctx) {
         SharedPreferences p = prefs(ctx);
         String games = p.getString(KEY_GAME_LIST, DEFAULT_GAMES).replace("'", "");
+        String videos = p.getString(KEY_VIDEO_LIST, DEFAULT_VIDEOS).replace("'", "");
         int en = p.getBoolean(KEY_ENABLED, true) ? 1 : 0;
+        int aeng = p.getBoolean(KEY_AUTO_ENGINES, false) ? 1 : 0;
         int iso = p.getBoolean(KEY_CORE_ISOLATION, true) ? 1 : 0;
         int bst = p.getBoolean(KEY_TOP_BOOST, true) ? 1 : 0;
         int rec = p.getBoolean(KEY_BG_RECLAIM, true) ? 1 : 0;
-        int ddr = p.getInt(KEY_DDR_FLOOR, 6881);
+        int adapt = p.getBoolean(KEY_ADAPTIVE_BOOST, true) ? 1 : 0;
+        int dslp = p.getBoolean(KEY_DEEP_SLEEP, true) ? 1 : 0;
+        int ddr = p.getInt(KEY_DDR_FLOOR, 0);
         int tmp = p.getInt(KEY_MAX_TEMP_C, 48) * 1000;
         int ab = p.getInt(KEY_ADRENOBOOST, 2);
+        int vp = p.getInt(KEY_VIDEO_PROFILE, 0);
+        int vfrc = p.getBoolean(KEY_VIDEO_ECO, false) ? 1 : 0;
         int kr = p.getInt(KEY_KCAL_R, 256);
         int kg = p.getInt(KEY_KCAL_G, 256);
         int kb = p.getInt(KEY_KCAL_B, 256);
@@ -688,9 +897,17 @@ public final class KernelBridge {
                 "  echo " + ddr + " > /sys/kernel/nabu_super/ddr_floor\n" +
                 "  echo " + tmp + " > /sys/kernel/nabu_super/max_board_temp_mc\n" +
                 "  printf '%s' '" + games + "' > /sys/kernel/nabu_super/game_list\n" +
-                "fi\n" +
-                "if [ -f /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost ]; then\n" +
-                "  echo " + ab + " > /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost\n" +
+                "  if [ -f /sys/kernel/nabu_super/video_list ]; then\n" +
+                "    echo " + aeng + " > /sys/kernel/nabu_super/auto_detect_engines\n" +
+                "    echo " + adapt + " > /sys/kernel/nabu_super/adaptive_boost\n" +
+                "    echo " + dslp + " > /sys/kernel/nabu_super/deep_sleep\n" +
+                "    echo " + vp + " > /sys/kernel/nabu_super/video_profile\n" +
+                "    echo " + vfrc + " > /sys/kernel/nabu_super/video_force\n" +
+                "    echo " + ab + " > /sys/kernel/nabu_super/game_adrenoboost\n" +
+                "    printf '%s' '" + videos + "' > /sys/kernel/nabu_super/video_list\n" +
+                "  elif [ -f /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost ]; then\n" +
+                "    echo " + ab + " > /sys/class/kgsl/kgsl-3d0/devfreq/adrenoboost\n" +
+                "  fi\n" +
                 "fi\n" +
                 "if [ -f /sys/class/power_supply/battery/input_suspend ]; then\n" +
                 "  echo " + susp + " > /sys/class/power_supply/battery/input_suspend\n" +
@@ -698,16 +915,37 @@ public final class KernelBridge {
                 "true\n";
         boolean ok = runSu(cmd).code == 0;
         boolean kcalOk = writeKcal(kr, kg, kb, ks, kc, kv);
-        if (p.getBoolean(KEY_VIDEO_ECO, false)) {
-            int vp = p.getInt(KEY_VIDEO_PROFILE, 0);
-            int vhz = p.getInt(KEY_VIDEO_HZ_MODE, 0);
-            ok = ok && applyVideoEcoMode(ctx, true, vp, vhz);
+        if (vfrc == 1) {
+            setRefreshRateMode(p.getInt(KEY_VIDEO_HZ_MODE, 0));
         }
         return ok && kcalOk;
     }
 
     private static int parseInt(String v, int def) {
         try { return Integer.parseInt(v.trim()); } catch (Throwable t) { return def; }
+    }
+
+    private static int parseHexOrInt(String v, int def) {
+        if (v == null) return def;
+        String s = v.trim();
+        if (s.isEmpty()) return def;
+        try {
+            if (s.startsWith("0x") || s.startsWith("0X")) {
+                return Integer.parseInt(s.substring(2), 16);
+            }
+            return Integer.parseInt(s);
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    private static void parseDfLine(String raw, Snapshot s) {
+        if (raw == null) return;
+        String[] parts = raw.trim().split("\\s+");
+        if (parts.length >= 4) {
+            s.storageTotalKb = parseLong(parts[1], 0);
+            s.storageAvailKb = parseLong(parts[3], 0);
+        }
     }
 
     private static long parseLong(String v, long def) {
