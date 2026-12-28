@@ -592,11 +592,9 @@ public final class MainActivity extends Activity {
         brlp.leftMargin = dp(this, 8);
         bannerBox.addView(bannerRetryBtn, brlp);
 
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         int hPad = dp(this, wide ? 28 : 16);
-        blp.setMargins(hPad, dp(this, 14), hPad, 0);
-        outer.addView(bannerBox, blp);
+
+        FrameLayout overlay = new FrameLayout(this);
 
         contentScroll = new ScrollView(this);
         contentScroll.setFillViewport(true);
@@ -613,8 +611,17 @@ public final class MainActivity extends Activity {
                 Gravity.CENTER_HORIZONTAL);
         centerWrap.addView(contentColumn, clp);
         contentScroll.addView(centerWrap);
+        overlay.addView(contentScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        outer.addView(contentScroll, new LinearLayout.LayoutParams(
+        bannerBox.setElevation(dpf(this, 8));
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        blp.setMargins(hPad, 0, hPad, dp(this, 16) + (wide ? insetBottom : 0));
+        overlay.addView(bannerBox, blp);
+
+        outer.addView(overlay, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         return outer;
     }
