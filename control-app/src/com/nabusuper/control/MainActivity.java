@@ -1,6 +1,7 @@
 package com.nabusuper.control;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -87,6 +88,7 @@ public final class MainActivity extends Activity {
 
     private final ExecutorService ioExec = Executors.newSingleThreadExecutor();
     private final ExecutorService pmExec = Executors.newSingleThreadExecutor();
+    private final ExecutorService otaExec = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private int currentTab = TAB_OVERVIEW;
@@ -138,6 +140,17 @@ public final class MainActivity extends Activity {
     private View ovBatBarFill, ovBatBarRest;
     private TextView ovMemHealthBadge, ovUfsModelRow, ovUfsWearRow, ovUfsEolRow, ovStorageDataRow, ovRamHealthRow;
     private View ovMemBarFill, ovMemBarRest;
+
+    // GitHub OTA Updater bindings (Overview bottom card)
+    private TextView otaBadge, otaStatusText, otaChangelogText;
+    private TextView otaCurKernelRow, otaCurAppRow, otaLatestRow;
+    private View otaBarWrap, otaBarFill, otaBarRest;
+    private TextView otaCheckBtn, otaApkBtn, otaKernelBtn, otaRebootBtn;
+    private UpdateManager.ReleaseInfo lastRelease = null;
+    private boolean otaBusy = false;
+    private boolean otaNeedsReboot = false;
+    private int otaProgressPct = 0;
+    private String otaStageMsg = "Репозиторий: " + UpdateManager.REPO_SLUG + " · проверка SHA-256 и авто-бэкап boot перед прошивкой.";
 
     // Games tab bindings
     private LinearLayout gamesListContainer;
@@ -243,6 +256,7 @@ public final class MainActivity extends Activity {
         renderTab(currentTab, false);
         refreshSnapshot(true);
         loadInstalledAppsAsync();
+        mainHandler.postDelayed(() -> checkGithubUpdates(false), 1400);
     }
 
     @Override
@@ -266,6 +280,7 @@ public final class MainActivity extends Activity {
         mainHandler.removeCallbacksAndMessages(null);
         ioExec.shutdownNow();
         pmExec.shutdownNow();
+        otaExec.shutdownNow();
     }
 
     @Override
@@ -892,7 +907,329 @@ public final class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
 
-        parent.addView(healthGrid);
+        LinearLayout.LayoutParams hglp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hglp.bottomMargin = dp(this, 18);
+        parent.addView(healthGrid, hglp);
+
+        // GitHub OTA Updater Panel (APK + Kernel HOS3/AOSP with SHA-256 & boot backup)
+        LinearLayout otaPanel = surfacePanel(this);
+        otaBadge = addPanelHeaderWithBadge(otaPanel, "Обновления с GitHub (OTA)", "Проверка...");
+
+        LinearLayout barWrap = new LinearLayout(this);
+        barWrap.setOrientation(LinearLayout.HORIZONTAL);
+        barWrap.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 4));
+        LinearLayout otaTrack = new LinearLayout(this);
+        otaTrack.setOrientation(LinearLayout.HORIZONTAL);
+        otaTrack.setWeightSum(100f);
+        otaTrack.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, 99));
+        otaTrack.setPadding(dp(this, 1), dp(this, 1), dp(this, 1), dp(this, 1));
+        otaBarFill = new View(this);
+        otaBarFill.setBackground(roundRect(this, ACCENT, 0, 99));
+        otaBarRest = new View(this);
+        otaTrack.addView(otaBarFill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0f));
+        otaTrack.addView(otaBarRest, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 100f));
+        barWrap.addView(otaTrack, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(this, 8)));
+        barWrap.setVisibility(View.GONE);
+        otaBarWrap = barWrap;
+        otaPanel.addView(barWrap);
+
+        otaStatusText = bodyText(this, otaStageMsg);
+        otaStatusText.setPadding(dp(this, 18), dp(this, 10), dp(this, 18), dp(this, 10));
+        otaPanel.addView(otaStatusText);
+
+        otaCurKernelRow = addMetricRow(otaPanel, "Установленное ядро", "...");
+        otaCurAppRow    = addMetricRow(otaPanel, "Установленный APK", "NabuSuper Control v" + UpdateManager.getInstalledAppVersion(this));
+        otaLatestRow    = addMetricRow(otaPanel, "Последний релиз GitHub", "...");
+
+        otaChangelogText = bodyText(this, "");
+        otaChangelogText.setTextColor(INK_SECONDARY);
+        otaChangelogText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        otaChangelogText.setPadding(dp(this, 14), dp(this, 10), dp(this, 14), dp(this, 10));
+        otaChangelogText.setBackground(roundRect(this, BG_ELEVATED, BORDER_SUBTLE, RADIUS_CONTROL_DP));
+        otaChangelogText.setVisibility(View.GONE);
+        LinearLayout.LayoutParams cllp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cllp.setMargins(dp(this, 18), dp(this, 8), dp(this, 18), dp(this, 12));
+        otaPanel.addView(otaChangelogText, cllp);
+
+        otaPanel.addView(hairline(this, true));
+
+        LinearLayout otaFoot = new LinearLayout(this);
+        otaFoot.setOrientation(isWideLayout ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        otaFoot.setGravity(Gravity.END);
+        otaFoot.setPadding(dp(this, 18), dp(this, 12), dp(this, 18), dp(this, 12));
+
+        otaCheckBtn = secondaryButton(this, "Проверить GitHub");
+        otaCheckBtn.setOnClickListener(v -> checkGithubUpdates(true));
+        LinearLayout.LayoutParams ckLp = new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isWideLayout) ckLp.rightMargin = dp(this, 10);
+        else ckLp.bottomMargin = dp(this, 10);
+        otaFoot.addView(otaCheckBtn, ckLp);
+
+        otaApkBtn = secondaryButton(this, "Обновить APK");
+        otaApkBtn.setVisibility(View.GONE);
+        otaApkBtn.setOnClickListener(v -> startApkOtaUpdate());
+        LinearLayout.LayoutParams akLp = new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isWideLayout) akLp.rightMargin = dp(this, 10);
+        else akLp.bottomMargin = dp(this, 10);
+        otaFoot.addView(otaApkBtn, akLp);
+
+        otaKernelBtn = primaryButton(this, "Обновить ядро");
+        otaKernelBtn.setVisibility(View.GONE);
+        otaKernelBtn.setOnClickListener(v -> confirmAndFlashKernelUpdate());
+        LinearLayout.LayoutParams krLp = new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isWideLayout) krLp.rightMargin = dp(this, 10);
+        else krLp.bottomMargin = dp(this, 10);
+        otaFoot.addView(otaKernelBtn, krLp);
+
+        otaRebootBtn = primaryButton(this, "Перезагрузить планшет");
+        otaRebootBtn.setVisibility(View.GONE);
+        otaRebootBtn.setOnClickListener(v -> confirmRebootDevice());
+        otaFoot.addView(otaRebootBtn, new LinearLayout.LayoutParams(
+                isWideLayout ? ViewGroup.LayoutParams.WRAP_CONTENT : ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        otaPanel.addView(otaFoot);
+        parent.addView(otaPanel);
+
+        bindOtaPanel();
+    }
+
+    private void checkGithubUpdates(final boolean userInitiated) {
+        if (otaBusy) return;
+        otaBusy = true;
+        otaProgressPct = 15;
+        otaStageMsg = "Запрос последнего релиза из GitHub (" + UpdateManager.REPO_SLUG + ")...";
+        bindOtaPanel();
+
+        final KernelBridge.Snapshot snapRef = lastSnap;
+        otaExec.execute(() -> {
+            try {
+                final UpdateManager.ReleaseInfo info = UpdateManager.fetchLatestRelease(MainActivity.this, snapRef);
+                mainHandler.post(() -> {
+                    otaBusy = false;
+                    lastRelease = info;
+                    if (info.kernelUpdateAvailable || info.apkUpdateAvailable) {
+                        otaStageMsg = "Найдено обновление " + info.tag + " (" + info.publishedDate + "). Контрольные суммы SHA-256 загружены.";
+                        if (userInitiated) showBanner("Доступно обновление NabuSuper " + info.tag, 0);
+                    } else if (info.apkPatchAvailable) {
+                        otaStageMsg = "Найдена обновлённая сборка APK в релизе " + info.tag + " (новый SHA-256).";
+                        if (userInitiated) showBanner("Доступен патч NabuSuperControl " + info.tag, 0);
+                    } else {
+                        otaStageMsg = "Установлена последняя версия (" + info.tag + "). При желании можно переустановить APK или перепрошить ядро.";
+                        if (userInitiated) showBanner("Установлена актуальная версия " + info.tag, 0);
+                    }
+                    bindOtaPanel();
+                });
+            } catch (Throwable t) {
+                final String err = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                mainHandler.post(() -> {
+                    otaBusy = false;
+                    otaStageMsg = "Не удалось проверить GitHub: " + err;
+                    if (userInitiated) showBanner("Ошибка проверки GitHub: " + err, 1);
+                    bindOtaPanel();
+                });
+            }
+        });
+    }
+
+    private void startApkOtaUpdate() {
+        if (otaBusy || lastRelease == null || lastRelease.apkAsset == null) return;
+        if (!lastSnap.hasRoot) {
+            showBanner("Для автоматической установки APK требуется root-доступ (KernelSU)", 2);
+            return;
+        }
+        otaBusy = true;
+        otaProgressPct = 5;
+        otaStageMsg = "Подготовка загрузки APK...";
+        bindOtaPanel();
+
+        final UpdateManager.ReleaseInfo rel = lastRelease;
+        otaExec.execute(() -> {
+            UpdateManager.ActionResult res = UpdateManager.installApkUpdate(
+                    MainActivity.this, rel,
+                    (pct, msg) -> mainHandler.post(() -> {
+                        otaProgressPct = pct;
+                        otaStageMsg = msg;
+                        bindOtaPanel();
+                    }));
+            mainHandler.post(() -> {
+                otaBusy = false;
+                otaProgressPct = res.ok ? 100 : 0;
+                otaStageMsg = res.message;
+                showBanner(res.message, res.ok ? 0 : 2);
+                bindOtaPanel();
+            });
+        });
+    }
+
+    private void confirmAndFlashKernelUpdate() {
+        if (otaBusy || lastRelease == null || lastRelease.preferredKernelAsset() == null) return;
+        if (!lastSnap.hasRoot) {
+            showBanner("Для прошивки ядра требуется root-доступ (KernelSU)", 2);
+            return;
+        }
+        final UpdateManager.ReleaseInfo rel = lastRelease;
+        final UpdateManager.Asset asset = rel.preferredKernelAsset();
+        String branch = rel.isHos3Branch ? "HyperOS 3 (4.14.180)" : "AOSP (4.14.357)";
+        double sizeMb = asset.size / 1048576.0;
+        String msg = String.format(Locale.US,
+                "Релиз: %s (%s)\nФайл: %s (%.1f МБ)\nЦелевой раздел: boot%s\n\n" +
+                "Перед прошивкой приложение:\n" +
+                "1) Проверит SHA-256 архива и заголовок ARM64.\n" +
+                "2) Сохранит резервную копию текущего boot%s в Download.\n" +
+                "3) Пересоберёт boot через magiskboot с сохранением ramdisk вашей прошивки.\n" +
+                "4) Сверит контрольную сумму после записи.",
+                rel.tag, branch, asset.name, sizeMb, rel.activeSlot, rel.activeSlot);
+
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Прошить ядро " + rel.tag + "?")
+                .setMessage(msg)
+                .setPositiveButton("Прошить", (d, w) -> runKernelOtaFlash(rel))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void runKernelOtaFlash(final UpdateManager.ReleaseInfo rel) {
+        otaBusy = true;
+        otaNeedsReboot = false;
+        otaProgressPct = 2;
+        otaStageMsg = "Запуск безопасной OTA-прошивки ядра " + rel.tag + "...";
+        bindOtaPanel();
+
+        otaExec.execute(() -> {
+            UpdateManager.ActionResult res = UpdateManager.flashKernelUpdate(
+                    MainActivity.this, rel,
+                    (pct, msg) -> mainHandler.post(() -> {
+                        otaProgressPct = pct;
+                        otaStageMsg = msg;
+                        bindOtaPanel();
+                    }));
+            mainHandler.post(() -> {
+                otaBusy = false;
+                otaProgressPct = res.ok ? 100 : 0;
+                otaNeedsReboot = res.needsReboot;
+                otaStageMsg = res.message;
+                showBanner(res.ok ? "Ядро " + rel.tag + " прошито и проверено! Перезагрузите планшет." : res.message,
+                        res.ok ? 0 : 2);
+                bindOtaPanel();
+            });
+        });
+    }
+
+    private void confirmRebootDevice() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Перезагрузить Xiaomi Pad 5?")
+                .setMessage("Планшет перезагрузится с новым ядром NabuSuper.")
+                .setPositiveButton("Перезагрузить", (d, w) -> otaExec.execute(UpdateManager::rebootDevice))
+                .setNegativeButton("Позже", null)
+                .show();
+    }
+
+    private void bindOtaPanel() {
+        if (otaBadge == null) return;
+        KernelBridge.Snapshot s = lastSnap;
+        String kRel = !TextUtils.isEmpty(s.kernelRelease) ? s.kernelRelease : System.getProperty("os.version", "");
+        String appVer = UpdateManager.getInstalledAppVersion(this);
+
+        if (otaCurKernelRow != null) {
+            otaCurKernelRow.setText(TextUtils.isEmpty(kRel) ? "..." : kRel);
+        }
+        if (otaCurAppRow != null) {
+            otaCurAppRow.setText("NabuSuper Control v" + appVer);
+        }
+        if (otaStatusText != null) {
+            otaStatusText.setText(otaStageMsg);
+        }
+        if (otaBarWrap != null) {
+            if (otaBusy || otaNeedsReboot) {
+                otaBarWrap.setVisibility(View.VISIBLE);
+                updateHealthBar(otaBarFill, otaBarRest, otaProgressPct, otaNeedsReboot ? STATE_OK : ACCENT);
+            } else {
+                otaBarWrap.setVisibility(View.GONE);
+            }
+        }
+
+        if (otaBusy) {
+            styleHealthBadge(otaBadge, otaProgressPct > 0 ? (otaProgressPct + "%") : "Работа...", 1);
+        } else if (otaNeedsReboot) {
+            styleHealthBadge(otaBadge, "Готово · Ребут", 0);
+        } else if (lastRelease == null) {
+            styleHealthBadge(otaBadge, "GitHub OTA", -1);
+        } else if (lastRelease.kernelUpdateAvailable || lastRelease.apkUpdateAvailable) {
+            styleHealthBadge(otaBadge, "Доступно " + lastRelease.tag, 1);
+        } else if (lastRelease.apkPatchAvailable) {
+            styleHealthBadge(otaBadge, "Патч APK " + lastRelease.tag, 1);
+        } else {
+            styleHealthBadge(otaBadge, "Актуально · " + lastRelease.tag, 0);
+        }
+
+        if (otaLatestRow != null) {
+            if (lastRelease == null) {
+                otaLatestRow.setText(otaBusy ? "запрос GitHub API..." : "не проверено");
+            } else {
+                String shaTag = lastRelease.sha256Map.isEmpty() ? "" : " · SHA-256";
+                String branch = lastRelease.isHos3Branch ? "HOS3" : "AOSP";
+                otaLatestRow.setText(String.format(Locale.US, "%s (%s · %s%s)",
+                        lastRelease.tag, lastRelease.publishedDate, branch, shaTag));
+            }
+        }
+
+        if (otaChangelogText != null) {
+            if (lastRelease != null && !TextUtils.isEmpty(lastRelease.changelog)) {
+                otaChangelogText.setText("Что нового в " + lastRelease.tag + ":\n" + lastRelease.changelog);
+                otaChangelogText.setVisibility(View.VISIBLE);
+            } else {
+                otaChangelogText.setVisibility(View.GONE);
+            }
+        }
+
+        boolean canAct = !otaBusy && s.hasRoot;
+        if (otaCheckBtn != null) {
+            otaCheckBtn.setEnabled(!otaBusy);
+            otaCheckBtn.setAlpha(!otaBusy ? 1f : 0.42f);
+        }
+        if (otaApkBtn != null) {
+            boolean hasApk = lastRelease != null && lastRelease.apkAsset != null;
+            otaApkBtn.setVisibility(hasApk ? View.VISIBLE : View.GONE);
+            if (hasApk) {
+                boolean isUpd = lastRelease.apkUpdateAvailable || lastRelease.apkPatchAvailable;
+                otaApkBtn.setText(isUpd ? ("Обновить APK (" + lastRelease.tag + ")") : "Переустановить APK");
+                otaApkBtn.setTextColor(isUpd ? ACCENT_INK : INK_PRIMARY);
+                otaApkBtn.setBackground(isUpd
+                        ? rippleSurface(this, ACCENT, 0, 0x33000000, RADIUS_CONTROL_DP)
+                        : rippleSurface(this, BG_ELEVATED, BORDER_STRONG, ACCENT_RIPPLE, RADIUS_CONTROL_DP));
+                otaApkBtn.setEnabled(canAct);
+                otaApkBtn.setAlpha(canAct ? 1f : 0.42f);
+            }
+        }
+        if (otaKernelBtn != null) {
+            boolean hasK = lastRelease != null && lastRelease.preferredKernelAsset() != null;
+            otaKernelBtn.setVisibility(hasK ? View.VISIBLE : View.GONE);
+            if (hasK) {
+                boolean isUpd = lastRelease.kernelUpdateAvailable;
+                otaKernelBtn.setText(isUpd
+                        ? ("Обновить ядро (" + lastRelease.tag + ")")
+                        : ("Перепрошить ядро (" + lastRelease.tag + ")"));
+                otaKernelBtn.setTextColor(isUpd ? ACCENT_INK : INK_PRIMARY);
+                otaKernelBtn.setBackground(isUpd
+                        ? rippleSurface(this, ACCENT, 0, 0x33000000, RADIUS_CONTROL_DP)
+                        : rippleSurface(this, BG_ELEVATED, BORDER_STRONG, ACCENT_RIPPLE, RADIUS_CONTROL_DP));
+                otaKernelBtn.setEnabled(canAct);
+                otaKernelBtn.setAlpha(canAct ? 1f : 0.42f);
+            }
+        }
+        if (otaRebootBtn != null) {
+            otaRebootBtn.setVisibility(otaNeedsReboot ? View.VISIBLE : View.GONE);
+            otaRebootBtn.setEnabled(!otaBusy && s.hasRoot);
+        }
     }
 
     private void addPanelHeader(LinearLayout panel, String heading) {
@@ -3094,6 +3431,7 @@ public final class MainActivity extends Activity {
                     ovRamHealthRow.setText("нужен root");
                 }
                 ovGamesCount.setText(selectedGames.size() + " в списке");
+                bindOtaPanel();
             } else if (currentTab == TAB_GAMES) {
                 updateGamesFilterVisual();
             } else if (currentTab == TAB_TUNING && swEnabled != null) {

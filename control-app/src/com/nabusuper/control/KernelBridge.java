@@ -231,10 +231,14 @@ public final class KernelBridge {
     }
 
     public static ExecResult runSu(String script) {
-        return runSuArgs(new String[]{"su", "-M", "-c", script});
+        return runSuArgs(new String[]{"su", "-M", "-c", script}, 4);
     }
 
-    private static ExecResult runSuArgs(String[] args) {
+    public static ExecResult runSuLong(String script, int timeoutSec) {
+        return runSuArgs(new String[]{"su", "-M", "-c", script}, timeoutSec);
+    }
+
+    private static ExecResult runSuArgs(String[] args, int timeoutSec) {
         Process p = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(args);
@@ -247,7 +251,7 @@ public final class KernelBridge {
                     sb.append(line).append('\n');
                 }
             }
-            boolean finished = p.waitFor(4, TimeUnit.SECONDS);
+            boolean finished = p.waitFor(timeoutSec, TimeUnit.SECONDS);
             if (!finished) {
                 p.destroyForcibly();
                 return new ExecResult(-2, "timeout");
