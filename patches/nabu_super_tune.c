@@ -47,6 +47,8 @@
 #include <linux/thermal.h>
 #include <linux/dcache.h>
 #include <linux/delay.h>
+#include <linux/input.h>
+#include <linux/jiffies.h>
 
 extern int nabu_devfreq_set_floor(const char *substr,
 				  unsigned long min_f, unsigned long max_f);
@@ -72,8 +74,8 @@ static inline int nabu_core_ctl_set_limits(int first_cpu, unsigned int min_c,
 #define NABU_LIST_LEN		2048
 
 #define NABU_POLL_NORMAL_MS	800
-#define NABU_POLL_VIDEO_MS	1500
-#define NABU_POLL_GAME_MS	2000
+#define NABU_POLL_VIDEO_MS	800
+#define NABU_POLL_GAME_MS	1000
 
 enum nabu_mode {
 	NABU_MODE_SLEEP = 0,
@@ -108,6 +110,7 @@ static bool gm_video_force;
 static unsigned int gm_video_profile; /* 0 = Eco 4K, 1 = Balanced 4K, 2 = Max Eco */
 static unsigned int gm_ddr_floor;     /* default 0 (Auto) outside games */
 static unsigned int gm_game_adrenoboost = 2;
+static unsigned int gm_mode_delay_sec = 15; /* 15s hold before eco/mode transitions */
 static int gm_max_board_temp_mc = 48000;
 
 static char gm_game_list[NABU_LIST_LEN] =
@@ -131,7 +134,14 @@ static int last_reclaimed_procs;
 static int last_board_temp_mc = 35000;
 static int last_cpu_load;
 static int last_gpu_load;
-static int boost_calm_ticks;
+static enum nabu_mode pending_mode = NABU_MODE_NORMAL;
+static unsigned long pending_since;
+static bool pending_active;
+static unsigned long boost_calm_since;
+static bool boost_calm_active;
+static unsigned long last_touch_jiffies;
+static unsigned long screen_off_jiffies;
+static int touch_wake_pending;
 static int video_hot_ticks;
 static int video_calm_ticks;
 static int repin_ticks;
@@ -823,8 +833,12 @@ static void nabu_apply_state_hw(enum nabu_mode new_mode)
 {
 	enum nabu_mode old_mode = cur_mode;
 
-	cur_mode = new_mode;
+	WRITE_ONCE(cur_mode, new_mode);
 
+	if (old_mode != new_mode) {
+		pending_active = false;
+		boost_calm_active = false;
+	}
 	if (old_mode == NABU_MODE_GAME && new_mode != NABU_MODE_GAME) {
 		gm_boost_clamped = false;
 		active_top_tid = 0;
@@ -838,7 +852,7 @@ static void nabu_apply_state_hw(enum nabu_mode new_mode)
 		video_calm_ticks = 0;
 	}
 	if (new_mode != NABU_MODE_NORMAL_BOOST)
-		boost_calm_ticks = 0;
+		boost_calm_active = false;
 
 	nabu_apply_cores_for_mode(new_mode);
 	nabu_refresh_cpu_policies();
@@ -901,6 +915,7 @@ static enum nabu_scan_kind nabu_scan_top_app(struct task_struct **out_task,
 		struct cgroup *cgrp;
 		char cname[32];
 		uid_t uid;
+		short adj;
 
 		if (cnt >= NABU_MAX_CANDS)
 			break;
@@ -908,6 +923,10 @@ static enum nabu_scan_kind nabu_scan_top_app(struct task_struct **out_task,
 			continue;
 		uid = from_kuid(&init_user_ns, task_uid(p));
 		if (uid < 10000)
+			continue;
+		/* Ignore IME keyboards (oom=200) and background services in top-app */
+		adj = p->signal ? p->signal->oom_score_adj : 0;
+		if (adj > 50)
 			continue;
 		cgrp = task_cgroup(p, cpuset_cgrp_id);
 		if (!cgrp)
@@ -975,19 +994,96 @@ static enum nabu_scan_kind nabu_scan_top_app(struct task_struct **out_task,
 	return SCAN_NONE;
 }
 
+static void nabu_clear_pending(void)
+{
+	pending_active = false;
+}
+
+static bool nabu_delay_elapsed(enum nabu_mode target)
+{
+	unsigned long delay = msecs_to_jiffies(gm_mode_delay_sec * 1000U);
+
+	if (gm_mode_delay_sec == 0) {
+		pending_active = false;
+		return true;
+	}
+	if (!pending_active || pending_mode != target) {
+		pending_mode = target;
+		pending_since = jiffies;
+		pending_active = true;
+		return false;
+	}
+	if (time_after_eq(jiffies, pending_since + delay)) {
+		pending_active = false;
+		return true;
+	}
+	return false;
+}
+
+static bool nabu_touch_recent(void)
+{
+	unsigned long delay;
+	unsigned long lt;
+
+	if (gm_mode_delay_sec == 0)
+		return false;
+	delay = msecs_to_jiffies(gm_mode_delay_sec * 1000U);
+	lt = READ_ONCE(last_touch_jiffies);
+	return time_before(jiffies, lt + delay);
+}
+
+static void nabu_run_normal_adaptive(bool recently_touched)
+{
+	int cload = nabu_sample_cpu_load(0, 5, &prev_busy_norm, &prev_total_norm);
+	unsigned long delay = msecs_to_jiffies(gm_mode_delay_sec * 1000U);
+
+	last_cpu_load = cload;
+	if (cur_mode != NABU_MODE_NORMAL && cur_mode != NABU_MODE_NORMAL_BOOST) {
+		nabu_apply_state_hw(gm_adaptive_boost ?
+				    NABU_MODE_NORMAL_BOOST : NABU_MODE_NORMAL);
+		return;
+	}
+	if (!gm_adaptive_boost) {
+		if (cur_mode == NABU_MODE_NORMAL_BOOST)
+			nabu_apply_state_hw(NABU_MODE_NORMAL);
+		return;
+	}
+	if (cur_mode == NABU_MODE_NORMAL) {
+		if (cload >= 65 || last_gpu_load >= 55) {
+			boost_calm_active = false;
+			nabu_apply_state_hw(NABU_MODE_NORMAL_BOOST);
+		}
+	} else {
+		if (!recently_touched && cload < 40 && last_gpu_load < 35) {
+			if (gm_mode_delay_sec == 0) {
+				boost_calm_active = false;
+				nabu_apply_state_hw(NABU_MODE_NORMAL);
+			} else if (!boost_calm_active) {
+				boost_calm_active = true;
+				boost_calm_since = jiffies;
+			} else if (time_after_eq(jiffies, boost_calm_since + delay)) {
+				boost_calm_active = false;
+				nabu_apply_state_hw(NABU_MODE_NORMAL);
+			}
+		} else {
+			boost_calm_active = false;
+		}
+	}
+}
+
 static void nabu_schedule_next_poll(void)
 {
 	unsigned int ms = NABU_POLL_NORMAL_MS;
 
-	if (!gm_enabled || !screen_on)
+	if (!READ_ONCE(gm_enabled) || !READ_ONCE(screen_on))
 		return;
 	if (cur_mode == NABU_MODE_GAME)
 		ms = NABU_POLL_GAME_MS;
 	else if (cur_mode == NABU_MODE_VIDEO)
 		ms = NABU_POLL_VIDEO_MS;
 
-	queue_delayed_work(system_unbound_wq, &nabu_poll_work,
-			   msecs_to_jiffies(ms));
+	mod_delayed_work(system_unbound_wq, &nabu_poll_work,
+			 msecs_to_jiffies(ms));
 }
 
 static void nabu_poll_fn(struct work_struct *work)
@@ -995,13 +1091,31 @@ static void nabu_poll_fn(struct work_struct *work)
 	struct task_struct *top_task = NULL;
 	char pkg[128] = { 0 };
 	enum nabu_scan_kind kind;
+	bool recently_touched;
 
 	mutex_lock(&nabu_lock);
+	WRITE_ONCE(touch_wake_pending, 0);
 
-	if (!screen_on) {
+	if (!READ_ONCE(screen_on)) {
+		unsigned long delay = msecs_to_jiffies(gm_mode_delay_sec * 1000U);
+		unsigned long off_at = READ_ONCE(screen_off_jiffies);
+
+		if (cur_mode != NABU_MODE_SLEEP && gm_mode_delay_sec > 0 &&
+		    time_before(jiffies, off_at + delay)) {
+			unsigned long rem = (off_at + delay) - jiffies;
+
+			pending_mode = NABU_MODE_SLEEP;
+			pending_since = off_at;
+			pending_active = true;
+			mod_delayed_work(system_unbound_wq, &nabu_poll_work, rem);
+			mutex_unlock(&nabu_lock);
+			return;
+		}
 		active_pid = 0;
 		strlcpy(active_pkg, "none", sizeof(active_pkg));
-		nabu_apply_state_hw(NABU_MODE_SLEEP);
+		nabu_clear_pending();
+		if (cur_mode != NABU_MODE_SLEEP)
+			nabu_apply_state_hw(NABU_MODE_SLEEP);
 		mutex_unlock(&nabu_lock);
 		return;
 	}
@@ -1009,6 +1123,7 @@ static void nabu_poll_fn(struct work_struct *work)
 	if (!gm_enabled) {
 		active_pid = 0;
 		strlcpy(active_pkg, "none", sizeof(active_pkg));
+		nabu_clear_pending();
 		if (cur_mode != NABU_MODE_NORMAL_BOOST)
 			nabu_apply_state_hw(NABU_MODE_NORMAL_BOOST);
 		mutex_unlock(&nabu_lock);
@@ -1016,50 +1131,23 @@ static void nabu_poll_fn(struct work_struct *work)
 	}
 
 	last_gpu_load = nabu_kgsl_get_load();
+	recently_touched = nabu_touch_recent();
 	kind = nabu_scan_top_app(&top_task, pkg, sizeof(pkg));
 
-	if (kind == SCAN_GAME && top_task) {
-		if (cur_mode != NABU_MODE_GAME || top_task->tgid != active_pid) {
-			nabu_enter_gamemode(top_task, pkg);
-		} else {
-			int bdt = nabu_read_board_temp_mc();
-
-			if (gm_boost_clamped && bdt >= gm_max_board_temp_mc) {
-				gm_boost_clamped = false;
-				nabu_refresh_cpu_policies();
-				nabu_apply_devfreq_for_mode(NABU_MODE_GAME);
-				pr_info("nabu_super: thermal guard (%d mC), dropping top boost\n", bdt);
-			} else if (!gm_boost_clamped && gm_top_boost &&
-				   bdt <= gm_max_board_temp_mc - 3000) {
-				gm_boost_clamped = true;
-				nabu_refresh_cpu_policies();
-				nabu_apply_devfreq_for_mode(NABU_MODE_GAME);
-			}
-
-			repin_ticks++;
-			if (repin_ticks >= 3) {
-				if (gm_core_isolation) {
-					nabu_pin_game_threads(top_task);
-					nabu_steer_other_apps(active_pid, true);
-				}
-				if (gm_boost_clamped)
-					nabu_apply_devfreq_for_mode(NABU_MODE_GAME);
-				repin_ticks = 0;
-			}
-		}
-		put_task_struct(top_task);
-	} else if (kind == SCAN_VIDEO || gm_video_force) {
+	if (gm_video_force) {
 		int eload = nabu_sample_cpu_load(0, 3, &prev_busy_ecore, &prev_total_ecore);
 
 		last_cpu_load = eload;
-		if (top_task) {
+		nabu_clear_pending();
+		if (kind == SCAN_VIDEO && top_task) {
 			active_pid = top_task->tgid;
 			strlcpy(active_pkg, pkg, sizeof(active_pkg));
-			put_task_struct(top_task);
 		} else {
 			active_pid = 0;
 			strlcpy(active_pkg, "manual-video", sizeof(active_pkg));
 		}
+		if (top_task)
+			put_task_struct(top_task);
 
 		if (cur_mode != NABU_MODE_VIDEO) {
 			video_assist_big = false;
@@ -1067,8 +1155,6 @@ static void nabu_poll_fn(struct work_struct *work)
 			video_calm_ticks = 0;
 			nabu_apply_state_hw(NABU_MODE_VIDEO);
 		} else if (gm_video_profile == 0) {
-			/* Eco 4K smart assist: keep CPU 4-7 asleep during video, wake 1 light Big
-			 * core only if E-cores saturate >=88% for 2 ticks (heavy web page load) */
 			if (!video_assist_big && eload >= 88) {
 				video_hot_ticks++;
 				video_calm_ticks = 0;
@@ -1090,39 +1176,246 @@ static void nabu_poll_fn(struct work_struct *work)
 				video_calm_ticks = 0;
 			}
 		}
-	} else {
-		/* NORMAL or load-aware NORMAL_BOOST */
-		int cload = nabu_sample_cpu_load(0, 5, &prev_busy_norm, &prev_total_norm);
+	} else if (kind == SCAN_GAME && top_task) {
+		if (cur_mode == NABU_MODE_GAME) {
+			nabu_clear_pending();
+			if (top_task->tgid != active_pid) {
+				nabu_enter_gamemode(top_task, pkg);
+			} else {
+				int bdt = nabu_read_board_temp_mc();
 
-		last_cpu_load = cload;
-		active_pid = 0;
-		strlcpy(active_pkg, "none", sizeof(active_pkg));
+				if (gm_boost_clamped && bdt >= gm_max_board_temp_mc) {
+					gm_boost_clamped = false;
+					nabu_refresh_cpu_policies();
+					nabu_apply_devfreq_for_mode(NABU_MODE_GAME);
+					pr_info("nabu_super: thermal guard (%d mC), dropping top boost\n", bdt);
+				} else if (!gm_boost_clamped && gm_top_boost &&
+					   bdt <= gm_max_board_temp_mc - 3000) {
+					gm_boost_clamped = true;
+					nabu_refresh_cpu_policies();
+					nabu_apply_devfreq_for_mode(NABU_MODE_GAME);
+				}
 
-		if (cur_mode != NABU_MODE_NORMAL && cur_mode != NABU_MODE_NORMAL_BOOST) {
-			nabu_apply_state_hw(NABU_MODE_NORMAL);
-		} else if (gm_adaptive_boost) {
-			if (cur_mode == NABU_MODE_NORMAL && (cload >= 65 || last_gpu_load >= 55)) {
-				boost_calm_ticks = 0;
-				nabu_apply_state_hw(NABU_MODE_NORMAL_BOOST);
-			} else if (cur_mode == NABU_MODE_NORMAL_BOOST) {
-				if (cload < 35 && last_gpu_load < 30) {
-					boost_calm_ticks++;
-					if (boost_calm_ticks >= 3) {
-						boost_calm_ticks = 0;
-						nabu_apply_state_hw(NABU_MODE_NORMAL);
+				repin_ticks++;
+				if (repin_ticks >= 5) {
+					if (gm_core_isolation) {
+						nabu_pin_game_threads(top_task);
+						nabu_steer_other_apps(active_pid, true);
 					}
-				} else {
-					boost_calm_ticks = 0;
+					if (gm_boost_clamped)
+						nabu_apply_devfreq_for_mode(NABU_MODE_GAME);
+					repin_ticks = 0;
 				}
 			}
-		} else if (cur_mode == NABU_MODE_NORMAL_BOOST) {
-			nabu_apply_state_hw(NABU_MODE_NORMAL);
+		} else {
+			if (nabu_delay_elapsed(NABU_MODE_GAME)) {
+				nabu_enter_gamemode(top_task, pkg);
+			} else {
+				active_pid = 0;
+				strlcpy(active_pkg, "none", sizeof(active_pkg));
+				nabu_run_normal_adaptive(recently_touched);
+			}
+		}
+		put_task_struct(top_task);
+	} else if (kind == SCAN_VIDEO && top_task) {
+		if (cur_mode == NABU_MODE_VIDEO) {
+			if (recently_touched) {
+				/* User touched screen (swipe/minimize/scroll): wake instantly
+				 * into NORMAL_BOOST so gestures never lag, then wait 15s idle
+				 * before returning to VIDEO eco. */
+				active_pid = 0;
+				strlcpy(active_pkg, "none", sizeof(active_pkg));
+				nabu_apply_state_hw(gm_adaptive_boost ?
+						    NABU_MODE_NORMAL_BOOST : NABU_MODE_NORMAL);
+				pending_mode = NABU_MODE_VIDEO;
+				pending_since = READ_ONCE(last_touch_jiffies);
+				pending_active = true;
+			} else {
+				int eload = nabu_sample_cpu_load(0, 3, &prev_busy_ecore,
+								 &prev_total_ecore);
+
+				last_cpu_load = eload;
+				active_pid = top_task->tgid;
+				strlcpy(active_pkg, pkg, sizeof(active_pkg));
+				nabu_clear_pending();
+
+				if (gm_video_profile == 0) {
+					if (!video_assist_big && eload >= 88) {
+						video_hot_ticks++;
+						video_calm_ticks = 0;
+						if (video_hot_ticks >= 2) {
+							video_assist_big = true;
+							video_hot_ticks = 0;
+							nabu_apply_cores_for_mode(NABU_MODE_VIDEO);
+						}
+					} else if (video_assist_big && eload < 60) {
+						video_calm_ticks++;
+						video_hot_ticks = 0;
+						if (video_calm_ticks >= 3) {
+							video_assist_big = false;
+							video_calm_ticks = 0;
+							nabu_apply_cores_for_mode(NABU_MODE_VIDEO);
+						}
+					} else {
+						video_hot_ticks = 0;
+						video_calm_ticks = 0;
+					}
+				}
+			}
+		} else if (cur_mode == NABU_MODE_GAME) {
+			/* Hold GAME for gm_mode_delay_sec before tearing down */
+			if (nabu_delay_elapsed(NABU_MODE_NORMAL)) {
+				active_pid = 0;
+				strlcpy(active_pkg, "none", sizeof(active_pkg));
+				nabu_apply_state_hw(gm_adaptive_boost ?
+						    NABU_MODE_NORMAL_BOOST : NABU_MODE_NORMAL);
+			}
+		} else {
+			if (cur_mode == NABU_MODE_SLEEP) {
+				active_pid = 0;
+				strlcpy(active_pkg, "none", sizeof(active_pkg));
+				nabu_apply_state_hw(gm_adaptive_boost ?
+						    NABU_MODE_NORMAL_BOOST : NABU_MODE_NORMAL);
+			}
+			if (recently_touched) {
+				/* Keep resetting VIDEO countdown while user interacts with browser */
+				active_pid = 0;
+				strlcpy(active_pkg, "none", sizeof(active_pkg));
+				pending_mode = NABU_MODE_VIDEO;
+				pending_since = READ_ONCE(last_touch_jiffies);
+				pending_active = true;
+				nabu_run_normal_adaptive(true);
+			} else if (nabu_delay_elapsed(NABU_MODE_VIDEO)) {
+				active_pid = top_task->tgid;
+				strlcpy(active_pkg, pkg, sizeof(active_pkg));
+				video_assist_big = false;
+				video_hot_ticks = 0;
+				video_calm_ticks = 0;
+				nabu_apply_state_hw(NABU_MODE_VIDEO);
+			} else {
+				active_pid = 0;
+				strlcpy(active_pkg, "none", sizeof(active_pkg));
+				nabu_run_normal_adaptive(false);
+			}
+		}
+		put_task_struct(top_task);
+	} else {
+		/* SCAN_NONE: launcher / normal apps */
+		if (cur_mode == NABU_MODE_GAME) {
+			if (nabu_delay_elapsed(NABU_MODE_NORMAL)) {
+				active_pid = 0;
+				strlcpy(active_pkg, "none", sizeof(active_pkg));
+				nabu_apply_state_hw(gm_adaptive_boost ?
+						    NABU_MODE_NORMAL_BOOST : NABU_MODE_NORMAL);
+			}
+		} else if (cur_mode == NABU_MODE_VIDEO || cur_mode == NABU_MODE_SLEEP) {
+			/* Left video app or woke from sleep: wake straight to NORMAL_BOOST */
+			active_pid = 0;
+			strlcpy(active_pkg, "none", sizeof(active_pkg));
+			nabu_clear_pending();
+			nabu_apply_state_hw(gm_adaptive_boost ?
+					    NABU_MODE_NORMAL_BOOST : NABU_MODE_NORMAL);
+		} else {
+			active_pid = 0;
+			strlcpy(active_pkg, "none", sizeof(active_pkg));
+			nabu_clear_pending();
+			nabu_run_normal_adaptive(recently_touched);
 		}
 	}
 
 	mutex_unlock(&nabu_lock);
 	nabu_schedule_next_poll();
 }
+
+static void nabu_input_event(struct input_handle *handle,
+			     unsigned int type, unsigned int code, int value)
+{
+	if (type == EV_SYN)
+		return;
+	if (type == EV_KEY && code == BTN_TOUCH && value == 0)
+		return;
+	if (type == EV_ABS && code == ABS_MT_TRACKING_ID && value < 0)
+		return;
+
+	WRITE_ONCE(last_touch_jiffies, jiffies);
+
+	/* Instant zero-lag wakeup from VIDEO eco on first finger contact */
+	if (READ_ONCE(cur_mode) == NABU_MODE_VIDEO &&
+	    !READ_ONCE(gm_video_force) &&
+	    READ_ONCE(screen_on) &&
+	    READ_ONCE(gm_enabled)) {
+		if (cmpxchg(&touch_wake_pending, 0, 1) == 0)
+			mod_delayed_work(system_unbound_wq, &nabu_poll_work, 0);
+	}
+}
+
+static int nabu_input_connect(struct input_handler *handler,
+			      struct input_dev *dev,
+			      const struct input_device_id *id)
+{
+	struct input_handle *handle;
+	int error;
+
+	handle = kzalloc(sizeof(*handle), GFP_KERNEL);
+	if (!handle)
+		return -ENOMEM;
+
+	handle->dev = dev;
+	handle->handler = handler;
+	handle->name = "nabu_super_touch";
+
+	error = input_register_handle(handle);
+	if (error)
+		goto err_free;
+
+	error = input_open_device(handle);
+	if (error)
+		goto err_unreg;
+
+	return 0;
+
+err_unreg:
+	input_unregister_handle(handle);
+err_free:
+	kfree(handle);
+	return error;
+}
+
+static void nabu_input_disconnect(struct input_handle *handle)
+{
+	input_close_device(handle);
+	input_unregister_handle(handle);
+	kfree(handle);
+}
+
+static const struct input_device_id nabu_input_ids[] = {
+	/* Multi-touch touchscreen */
+	{
+		.flags = INPUT_DEVICE_ID_MATCH_EVBIT |
+			 INPUT_DEVICE_ID_MATCH_ABSBIT,
+		.evbit = { BIT_MASK(EV_ABS) },
+		.absbit = { [BIT_WORD(ABS_MT_POSITION_X)] =
+			    BIT_MASK(ABS_MT_POSITION_X) |
+			    BIT_MASK(ABS_MT_POSITION_Y) },
+	},
+	/* Touchpad / stylus pointer */
+	{
+		.flags = INPUT_DEVICE_ID_MATCH_KEYBIT |
+			 INPUT_DEVICE_ID_MATCH_ABSBIT,
+		.keybit = { [BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH) },
+		.absbit = { [BIT_WORD(ABS_X)] =
+			    BIT_MASK(ABS_X) | BIT_MASK(ABS_Y) },
+	},
+	{ },
+};
+
+static struct input_handler nabu_input_handler = {
+	.event		= nabu_input_event,
+	.connect	= nabu_input_connect,
+	.disconnect	= nabu_input_disconnect,
+	.name		= "nabu_super_touch",
+	.id_table	= nabu_input_ids,
+};
 
 static void nabu_boot_enforce_fn(struct work_struct *work)
 {
@@ -1152,13 +1445,15 @@ static int nabu_drm_notifier_cb(struct notifier_block *nb,
 
 	blank = evdata->data;
 	if (*blank == MSM_DRM_BLANK_UNBLANK) {
-		screen_on = true;
-		queue_delayed_work(system_unbound_wq, &nabu_poll_work,
-				   msecs_to_jiffies(150));
+		WRITE_ONCE(screen_on, true);
+		WRITE_ONCE(last_touch_jiffies, jiffies);
+		mod_delayed_work(system_unbound_wq, &nabu_poll_work, 0);
 	} else if (*blank == MSM_DRM_BLANK_POWERDOWN) {
-		screen_on = false;
-		cancel_delayed_work(&nabu_poll_work);
-		queue_delayed_work(system_unbound_wq, &nabu_poll_work, 0);
+		unsigned long delay = msecs_to_jiffies(READ_ONCE(gm_mode_delay_sec) * 1000U);
+
+		WRITE_ONCE(screen_off_jiffies, jiffies);
+		WRITE_ONCE(screen_on, false);
+		mod_delayed_work(system_unbound_wq, &nabu_poll_work, delay);
 	}
 	return 0;
 }
@@ -1178,18 +1473,32 @@ static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr, ch
 {
 	int bdt = nabu_read_board_temp_mc();
 	int big_act = 0, prime_act = 0;
+	char pend_buf[40] = "none";
 
 	nabu_count_active_heavy_cores(&big_act, &prime_act);
+	if (READ_ONCE(pending_active)) {
+		enum nabu_mode pm = READ_ONCE(pending_mode);
+		unsigned long ps = READ_ONCE(pending_since);
+		unsigned long delay = msecs_to_jiffies(READ_ONCE(gm_mode_delay_sec) * 1000U);
+		unsigned long target_j = ps + delay;
+		unsigned int rem_s = time_before(jiffies, target_j) ?
+			(jiffies_to_msecs(target_j - jiffies) + 999U) / 1000U : 0U;
+
+		if ((unsigned int)pm < ARRAY_SIZE(nabu_mode_names))
+			scnprintf(pend_buf, sizeof(pend_buf), "%s(%us)",
+				  nabu_mode_names[pm], rem_s);
+	}
 	return scnprintf(buf, PAGE_SIZE,
 		"STATE=%s\nPKG=%s\nPID=%d\nTOP_TID=%d\nGFX_TID=%d\n"
 		"BOOST=%d\nISOLATION=%d\nRECLAIMED=%d\nBOARD_MC=%d\nDDR_FLOOR=%u\n"
 		"CPU_LOAD=%d\nGPU_LOAD=%d\nACTIVE_BIG=%d\nACTIVE_PRIME=%d\n"
-		"VIDEO_PROFILE=%u\nVIDEO_FORCE=%d\n",
+		"VIDEO_PROFILE=%u\nVIDEO_FORCE=%d\nMODE_DELAY_SEC=%u\nPENDING=%s\n",
 		nabu_mode_names[cur_mode], active_pkg, active_pid,
 		active_top_tid, active_gfx_tid, gm_boost_clamped ? 1 : 0,
 		gm_core_isolation ? 1 : 0, last_reclaimed_procs, bdt, gm_ddr_floor,
 		last_cpu_load, last_gpu_load, big_act, prime_act,
-		gm_video_profile, gm_video_force ? 1 : 0);
+		gm_video_profile, gm_video_force ? 1 : 0,
+		gm_mode_delay_sec, pend_buf);
 }
 
 #define NABU_BOOL_ATTR(_name, _var, _refresh_now) \
@@ -1206,9 +1515,9 @@ static ssize_t _name##_store(struct kobject *k, struct kobj_attribute *a, \
 	mutex_lock(&nabu_lock); \
 	_var = val; \
 	if (_refresh_now) \
-		nabu_apply_state_hw(screen_on ? cur_mode : NABU_MODE_SLEEP); \
-	if (screen_on) \
-		queue_delayed_work(system_unbound_wq, &nabu_poll_work, msecs_to_jiffies(100)); \
+		nabu_apply_state_hw(READ_ONCE(screen_on) ? cur_mode : NABU_MODE_SLEEP); \
+	if (READ_ONCE(screen_on)) \
+		mod_delayed_work(system_unbound_wq, &nabu_poll_work, msecs_to_jiffies(100)); \
 	mutex_unlock(&nabu_lock); \
 	return count; \
 } \
@@ -1278,6 +1587,29 @@ static ssize_t game_adrenoboost_store(struct kobject *k, struct kobj_attribute *
 	gm_game_adrenoboost = val;
 	if (cur_mode == NABU_MODE_GAME)
 		nabu_set_adrenoboost(gm_game_adrenoboost);
+	mutex_unlock(&nabu_lock);
+	return count;
+}
+
+static ssize_t mode_delay_sec_show(struct kobject *k, struct kobj_attribute *a, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%u\n", gm_mode_delay_sec);
+}
+
+static ssize_t mode_delay_sec_store(struct kobject *k, struct kobj_attribute *a,
+				    const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 10, &val) || val > 60)
+		return -EINVAL;
+	mutex_lock(&nabu_lock);
+	WRITE_ONCE(gm_mode_delay_sec, val);
+	pending_active = false;
+	boost_calm_active = false;
+	if (READ_ONCE(screen_on))
+		mod_delayed_work(system_unbound_wq, &nabu_poll_work,
+				 msecs_to_jiffies(100));
 	mutex_unlock(&nabu_lock);
 	return count;
 }
@@ -1359,6 +1691,7 @@ static struct kobj_attribute status_attr = __ATTR_RO(status);
 static struct kobj_attribute video_profile_attr = __ATTR_RW(video_profile);
 static struct kobj_attribute ddr_floor_attr = __ATTR_RW(ddr_floor);
 static struct kobj_attribute game_adrenoboost_attr = __ATTR_RW(game_adrenoboost);
+static struct kobj_attribute mode_delay_sec_attr = __ATTR_RW(mode_delay_sec);
 static struct kobj_attribute max_board_temp_mc_attr = __ATTR_RW(max_board_temp_mc);
 static struct kobj_attribute game_list_attr = __ATTR_RW(game_list);
 static struct kobj_attribute video_list_attr = __ATTR_RW(video_list);
@@ -1378,6 +1711,7 @@ static struct attribute *nabu_attrs[] = {
 	&video_profile_attr.attr,
 	&ddr_floor_attr.attr,
 	&game_adrenoboost_attr.attr,
+	&mode_delay_sec_attr.attr,
 	&max_board_temp_mc_attr.attr,
 	&game_list_attr.attr,
 	&video_list_attr.attr,
@@ -1403,8 +1737,13 @@ static int __init nabu_super_init(void)
 		return ret;
 	}
 
+	last_touch_jiffies = jiffies - msecs_to_jiffies(60000);
+	screen_off_jiffies = jiffies;
+
 	cpufreq_register_notifier(&nabu_cpufreq_nb, CPUFREQ_POLICY_NOTIFIER);
 	msm_drm_register_client(&nabu_drm_nb);
+	if (input_register_handler(&nabu_input_handler))
+		pr_warn("nabu_super: failed to register touch input handler\n");
 
 	INIT_DELAYED_WORK(&nabu_poll_work, nabu_poll_fn);
 	INIT_DELAYED_WORK(&nabu_boot_work, nabu_boot_enforce_fn);

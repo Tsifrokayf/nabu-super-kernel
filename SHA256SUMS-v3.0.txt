@@ -1,7 +1,7 @@
-e25894e9984c6420edf2879d7a252eea36ed0c80e1452763db528ee10b220027  NabuSuper-Universal-v3.0-AnyKernel3.zip
-638fc399e672a696ff81fa282f73d4e3a0809ae05862709cba43a9f202b10b2b  NabuSuper-HOS3-4.14.180-v3.0-AnyKernel3.zip
-6b6fa406de162fba08ce5dd7f8b2175c70f32a5432b1d4dcda5184c350ffdad5  NabuSuper-AOSP-4.14.357-v3.0-AnyKernel3.zip
-f72d5e27522000692ad8596014a3fcea5479b33ec7f1504a1fcf91e26ea41244  boot_hos3_4.14.180_NabuSuper_v3.0_OS3.0.304.img
+7c064940070bbdee8e2fc5d67074c2843bafc033da566966e104f50a955abf07  NabuSuper-Universal-v3.0-AnyKernel3.zip
+9be3f6d6fd7a0cd0d88fdb45dced44888c58c80aa3037381140873ce49ff6148  NabuSuper-HOS3-4.14.180-v3.0-AnyKernel3.zip
+1c325defbd2f236ae7664b6935403edd030f144836f3d3852b0c4baec4179c15  NabuSuper-AOSP-4.14.357-v3.0-AnyKernel3.zip
+6830ed76f43875764d043ececf32fc5c3f92f13669064e9d8124f6b3db64e0aa  boot_hos3_4.14.180_NabuSuper_v3.0_OS3.0.304.img
 cf6ba6c70fadaa21cf749583cdb786414eaefca749e651e8ab103c532005364a  NabuSuperControl-v3.0.apk
 b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450  KernelSU_v3.3.1_32680-release.apk
 774a5511f7034a4930e881114e202319cbdc34c5aaaa5c7c6b6d2902364e4c58  KernelSU_Next_v3.4.2_33355-release.apk
